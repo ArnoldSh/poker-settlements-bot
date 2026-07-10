@@ -104,7 +104,7 @@ RU_CATALOG = Catalog(
             "/removeAll - удалить всех игроков из открытой игры\n"
             "/list - показать текущую таблицу\n"
             "/analyze - показать таблицу и Premium-анализ расхождения\n"
-            "/calc [direct|hub] [@hub] - завершить игру, посчитать переводы и показать статистику\n"
+            "/calc [direct|hub] [@hub] - завершить игру и посчитать переводы\n"
             "/history [N] - история последних игр\n"
             "/export_csv - выгрузить последнюю закрытую игру в CSV\n\n"
             "<b>Подписка</b>\n"
@@ -124,7 +124,7 @@ RU_CATALOG = Catalog(
             "<b>Что продает Premium</b>\n"
             "• быстрый старт игры без ручного ввода состава\n"
             "• история всех вечеров\n"
-            "• расширенная статистика по друзьям внутри /calc\n"
+            "• расширенная личная статистика через /stats\n"
             "• реванш в один клик\n"
             "• красивые итоговые сообщения и экспорт\n\n"
             "<b>Монетизация</b>\n"
@@ -237,6 +237,9 @@ RU_CATALOG = Catalog(
         "addall_added_empty": "Добавлены: -",
         "addall_errors": "Ошибки:\n{errors}",
         "system_command_forbidden": "Эта системная команда доступна только супер-админу.",
+        "announce_update_usage": "Использование: <code>/announce_update https://github.com/owner/repo/commit/sha</code>",
+        "announce_update_no_chats": "Не нашел групповых чатов для рассылки.",
+        "announce_update_done": "Рассылка завершена.\nОтправлено: {sent}/{total}\nОшибок: {failed}\n{failed_preview}",
         "importhistory_chat_id_required": "Для импорта из личного чата укажите chat_id: /importhistory -1001234567890",
         "importhistory_usage": (
             "Отправьте команду так:\n"
@@ -297,6 +300,7 @@ RU_CATALOG = Catalog(
         "stats_title_basic": "<b>Короткая статистика</b>",
         "stats_title": "<b>Статистика по чату</b>",
         "stats_empty": "Пока нет закрытых игр для статистики.",
+        "stats_personal_subscription_required": "Личная расширенная статистика доступна только игроку с активной подпиской. Общую статистику можно посмотреть через /stats all.",
         "stats_item_basic": "• {name} {total} | игр: {games}",
         "stats_item": "{index}. {name} {total} | игр: {games} | средний итог: {average} | плюсовых: {wins} | минусовых: {losses}",
         "highlights_title": "<b>Итоги</b>",

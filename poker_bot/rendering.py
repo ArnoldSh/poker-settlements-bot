@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from html import escape
 
 from poker_bot.domain import Game, Transfer
 from poker_bot.formatting import MONEY_Q, eur
@@ -147,20 +148,60 @@ def render_stats(entries: list[PlayerStatsEntry]) -> str:
     if not entries:
         return tr("stats_empty")
 
-    lines = [tr("stats_title")]
-    for index, entry in enumerate(entries, start=1):
-        lines.append(_render_stats_card(index, entry))
-    return "\n".join(lines)
+    rows = [
+        ("Игрок", "Игр", "Итог", "Средн."),
+        ("-" * 14, "---", "----------", "----------"),
+    ]
+    for entry in entries:
+        rows.append(
+            (
+                _fit(entry.player_name, 14),
+                str(entry.games_played),
+                _signed_money(entry.total_net),
+                _signed_money(entry.average_net),
+            )
+        )
+    table = _format_table(rows)
+    return f"{tr('stats_title')}\n<pre>{escape(table)}</pre>"
 
 
 def render_stats_basic(entries: list[PlayerStatsEntry]) -> str:
     if not entries:
         return tr("stats_empty")
 
-    lines = [tr("stats_title_basic")]
-    for entry in entries:
-        lines.append(_render_stats_basic_row(entry))
-    return "\n".join(lines)
+    return render_stats(entries)
+
+
+def render_player_stats(entry: PlayerStatsEntry | None) -> str:
+    if entry is None:
+        return tr("stats_empty")
+
+    main_rows = [
+        ("Игр", str(entry.games_played)),
+        ("Итог", _signed_money(entry.total_net)),
+        ("Средн. итог", _signed_money(entry.average_net)),
+        ("Плюс/минус", f"{entry.wins}/{entry.losses}"),
+        ("Средн. вход", eur(entry.average_buyin)),
+        ("Средн. выход", eur(entry.average_out)),
+    ]
+    extras = [
+        f"Докупки: {entry.rebuys} всего; в {entry.games_with_rebuys} играх",
+        f"Входов за игру: {_format_ratio(entry.buyin_entries, entry.games_played)}",
+    ]
+    if entry.common_buyins:
+        extras.append(f"Типичные входы: {', '.join(eur(amount) for amount in entry.common_buyins)}")
+    if entry.average_duration_minutes is not None:
+        extras.append(f"Средняя длительность игры: {_format_duration(entry.average_duration_minutes)}")
+    if entry.last_played_at is not None:
+        extras.append(f"Последняя игра: {entry.last_played_at.strftime('%d.%m.%Y')}")
+
+    rows = [("Показатель", "Значение"), ("-" * 12, "-" * 12), *main_rows]
+    return (
+        f"<b>Статистика {escape(entry.player_name)}</b>\n"
+        f"<pre>{escape(_format_table(rows))}</pre>\n"
+        f"<b>Дополнительно</b>\n"
+        + "\n".join(f"• {escape(item)}" for item in extras)
+    )
 
 
 def render_calc_with_stats(
@@ -202,3 +243,37 @@ def _stats_net_label(amount: Decimal) -> str:
     if amount < 0:
         return "-"
     return "="
+
+
+def _signed_money(amount: Decimal) -> str:
+    sign = "+" if amount > 0 else ""
+    return f"{sign}{eur(amount)}"
+
+
+def _format_table(rows: list[tuple[str, ...]]) -> str:
+    widths = [max(len(row[index]) for row in rows) for index in range(len(rows[0]))]
+    return "\n".join(
+        "  ".join(value.ljust(widths[index]) for index, value in enumerate(row)).rstrip()
+        for row in rows
+    )
+
+
+def _fit(value: str, width: int) -> str:
+    if len(value) <= width:
+        return value
+    return f"{value[: width - 1]}…"
+
+
+def _format_ratio(value: int, total: int) -> str:
+    if total <= 0:
+        return "0"
+    return f"{value / total:.1f}"
+
+
+def _format_duration(minutes: int) -> str:
+    hours, remainder = divmod(minutes, 60)
+    if hours and remainder:
+        return f"{hours} ч {remainder} мин"
+    if hours:
+        return f"{hours} ч"
+    return f"{remainder} мин"

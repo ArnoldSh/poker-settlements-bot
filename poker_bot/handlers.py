@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import asyncio
+from html import escape
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
 
 from telegram import InputFile, Update
 from telegram.constants import ParseMode
+from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 from poker_bot.commentary import build_highlights
@@ -23,10 +26,9 @@ from poker_bot.billing import PAYMENT_PROBLEM_SUBSCRIPTION_STATUSES
 from poker_bot.notifications import AdminRequestNotification
 from poker_bot.parsing import normalize_name, parse_line_with_buyin_entries, parse_number_only
 from poker_bot.rendering import (
-    render_basic_calc_with_stats,
     render_basic_transfers,
-    render_calc_with_stats,
     render_history,
+    render_player_stats,
     render_saved_groups,
     render_stats_basic,
     render_stats,
@@ -360,6 +362,20 @@ def _has_premium(update: Update) -> bool:
     return services.billing.chat_has_active_subscription(chat_id)
 
 
+def _has_player_subscription(update: Update) -> bool:
+    services = get_services()
+    user_id = _telegram_user_id(update)
+    chat_id = _chat_id(update)
+    if user_id is None:
+        return False
+    subscription = (
+        services.billing.refresh_subscription(user_id)
+        if services.billing.enabled
+        else services.billing.get_subscription(user_id)
+    )
+    return services.entitlements.has_premium_access(user_id, subscription, chat_id)
+
+
 async def _reply_private_info_for_non_admin(update: Update) -> bool:
     if _is_private_chat(update) and not _is_super_admin_update(update):
         await _message(update).reply_text(tr("private_chat_info_board"), parse_mode=ParseMode.HTML)
@@ -393,7 +409,8 @@ def _help_text() -> str:
         "",
         "<b>Итоги и анализ</b>",
         "/list - текущая таблица",
-        "/stats - статистика игроков по чату",
+        "/stats - личная статистика игрока",
+        "/stats all - общая статистика по чату",
     ]
     if _premium_feature_enabled("analyze"):
         lines.append("/analyze - таблица и анализ расхождения")
@@ -525,6 +542,56 @@ def _command_author_player_name(update: Update) -> str:
     if not user.username:
         raise ValueError(tr("missing_username"))
     return normalize_name(user.username)
+
+
+def _stats_player_name(update: Update, entries) -> str:
+    services = get_services()
+    user = update.effective_user
+    interactive_name = services.store.find_player_name_for_telegram_user(
+        _chat_id(update),
+        user.id if user is not None else None,
+    )
+    if interactive_name:
+        return interactive_name
+
+    candidates: list[str] = []
+    if user is not None:
+        for value in (user.username, user.first_name, f"user_{user.id}"):
+            if not value:
+                continue
+            try:
+                candidates.append(normalize_name(value))
+            except ValueError:
+                continue
+
+    entry_names = {entry.player_name.lower(): entry.player_name for entry in entries}
+    for candidate in candidates:
+        match = entry_names.get(candidate.lower())
+        if match:
+            return match
+    return candidates[0] if candidates else ""
+
+
+def _is_github_commit_url(value: str) -> bool:
+    return (
+        value.startswith("https://github.com/")
+        and "/commit/" in value
+        and len(value.rsplit("/commit/", 1)[-1].strip()) >= 7
+    )
+
+
+def _release_update_text(commit_url: str) -> str:
+    safe_url = escape(commit_url, quote=True)
+    return (
+        "<b>Обновление Poker Settlements Bot</b>\n\n"
+        "Что изменилось:\n"
+        "• /calc теперь показывает только результат игры и переводы, без статистики в конце.\n"
+        "• /stats показывает личную расширенную статистику игрока и проверяет активную подписку именно у него.\n"
+        "• /stats all показывает общую статистику чата в компактной таблице.\n"
+        "• В личной статистике появились докупки, типичные суммы входов, средняя длительность игры и дата последней игры.\n"
+        "• Обновлена справка и README с понятной инфографикой.\n\n"
+        f"Технические детали: <a href=\"{safe_url}\">коммит в GitHub</a>."
+    )
 
 
 def _player_and_amount_from_args(update: Update, args: list[str]) -> tuple[str, str]:
@@ -1235,7 +1302,18 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     _sync_user(update)
     services = get_services()
     entries = services.store.build_chat_player_stats(_chat_id(update))
-    response = render_stats(entries) if _has_premium(update) else render_stats_basic(entries)
+    if context.args and context.args[0].lower() == "all":
+        response = render_stats(entries) if _has_premium(update) else render_stats_basic(entries)
+        await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
+        return
+
+    if not _has_player_subscription(update):
+        await _message(update).reply_text(tr("stats_personal_subscription_required"), parse_mode=ParseMode.HTML)
+        return
+
+    player_name = _stats_player_name(update, entries)
+    player_entry = next((entry for entry in entries if entry.player_name.lower() == player_name.lower()), None)
+    response = render_player_stats(player_entry)
     await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
 
 
@@ -1286,6 +1364,46 @@ async def import_history_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE)
         )
     except Exception as exc:
         await message.reply_text(tr("generic_error", error=exc))
+
+
+async def announce_update_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = _message(update)
+    if not _is_super_admin_update(update):
+        await message.reply_text(tr("system_command_forbidden"))
+        return
+
+    commit_url = context.args[0].strip() if context.args else ""
+    if not _is_github_commit_url(commit_url):
+        await message.reply_text(tr("announce_update_usage"), parse_mode=ParseMode.HTML)
+        return
+
+    services = get_services()
+    chat_ids = services.store.list_known_group_chat_ids()
+    if not chat_ids:
+        await message.reply_text(tr("announce_update_no_chats"))
+        return
+
+    text = _release_update_text(commit_url)
+    sent = 0
+    failed: list[str] = []
+    for chat_id in chat_ids:
+        try:
+            await context.bot.send_message(chat_id=chat_id, text=text, parse_mode=ParseMode.HTML)
+            sent += 1
+            await asyncio.sleep(0.05)
+        except TelegramError as exc:
+            failed.append(f"{chat_id}: {exc}")
+
+    failed_preview = "\n".join(failed[:10]) if failed else "-"
+    await message.reply_text(
+        tr(
+            "announce_update_done",
+            sent=sent,
+            total=len(chat_ids),
+            failed=len(failed),
+            failed_preview=failed_preview,
+        )
+    )
 
 
 async def limits_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1376,8 +1494,6 @@ async def calc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     nets = session.game.nets()
     premium_enabled = _has_premium(update)
     highlights = build_highlights(nets) if premium_enabled else ""
-    chat_stats = services.store.build_chat_player_stats(_chat_id(update))
-    stats_text = render_stats(chat_stats) if premium_enabled else render_stats_basic(chat_stats)
 
     if mode == "hub":
         hub, transfers = settle_hub(nets, hub_name)
@@ -1403,22 +1519,22 @@ async def calc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not transfers:
         if premium_enabled:
             await message.reply_text(
-                f"{tr('calc_no_transfers', highlights=highlights)}\n\n{stats_text}",
+                tr("calc_no_transfers", highlights=highlights),
                 parse_mode=ParseMode.HTML,
             )
         else:
-            await message.reply_text(f"{tr('calc_no_transfers_basic')}\n\n{stats_text}", parse_mode=ParseMode.HTML)
+            await message.reply_text(tr("calc_no_transfers_basic"), parse_mode=ParseMode.HTML)
         return
 
     if premium_enabled:
         await message.reply_text(
-            render_calc_with_stats(header, highlights, session.game, transfers, stats_text),
+            render_transfers(header, highlights, session.game, transfers),
             parse_mode=ParseMode.HTML,
         )
         return
 
     await message.reply_text(
-        render_basic_calc_with_stats(header, transfers, stats_text),
+        render_basic_transfers(header, transfers),
         parse_mode=ParseMode.HTML,
     )
 
@@ -1511,6 +1627,7 @@ def register_handlers(application: Application) -> None:
     application.add_handler(CommandHandler("removeAll", remove_all))
     application.add_handler(CommandHandler("list", list_cmd))
     application.add_handler(CommandHandler("stats", stats_cmd))
+    application.add_handler(CommandHandler("announce_update", announce_update_cmd))
     application.add_handler(CommandHandler("importhistory", import_history_cmd))
     if _premium_feature_enabled("analyze"):
         application.add_handler(CommandHandler("analyze", analyze_cmd))

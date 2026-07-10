@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -9,13 +10,16 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from poker_bot.domain import Game
 from poker_bot.models import (
+    ChatAdminPermissionModel,
     ChatGameModel,
+    ChatLimitBoostModel,
     GameBuyinEntryModel,
     GamePlayerModel,
     InteractiveGameMessageModel,
     ProductMetricEventModel,
     SavedGroupMemberModel,
     SavedGroupModel,
+    UserSubscriptionModel,
 )
 
 
@@ -73,6 +77,15 @@ class PlayerStatsEntry:
     average_net: Decimal
     wins: int
     losses: int
+    total_buyin: Decimal = Decimal("0.00")
+    average_buyin: Decimal = Decimal("0.00")
+    average_out: Decimal = Decimal("0.00")
+    buyin_entries: int = 0
+    rebuys: int = 0
+    games_with_rebuys: int = 0
+    common_buyins: tuple[Decimal, ...] = ()
+    average_duration_minutes: int | None = None
+    last_played_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -497,6 +510,31 @@ class DatabaseStore:
             ).all()
             return [self._to_history_entry(row) for row in rows]
 
+    def list_known_group_chat_ids(self) -> list[int]:
+        with self.session_factory() as session:
+            chat_ids: set[int] = set()
+            chat_id_queries = [
+                select(ChatGameModel.chat_id).distinct(),
+                select(InteractiveGameMessageModel.chat_id).distinct(),
+                select(ChatAdminPermissionModel.chat_id).distinct(),
+                select(ChatLimitBoostModel.chat_id).distinct(),
+                select(ProductMetricEventModel.chat_id).where(ProductMetricEventModel.chat_id.is_not(None)).distinct(),
+                select(UserSubscriptionModel.requested_chat_id)
+                .where(UserSubscriptionModel.requested_chat_id.is_not(None))
+                .distinct(),
+                select(UserSubscriptionModel.cancel_requested_chat_id)
+                .where(UserSubscriptionModel.cancel_requested_chat_id.is_not(None))
+                .distinct(),
+                select(UserSubscriptionModel.refund_requested_chat_id)
+                .where(UserSubscriptionModel.refund_requested_chat_id.is_not(None))
+                .distinct(),
+            ]
+            for query in chat_id_queries:
+                for chat_id in session.scalars(query):
+                    if chat_id is not None and int(chat_id) < 0:
+                        chat_ids.add(int(chat_id))
+            return sorted(chat_ids)
+
     def build_chat_player_stats(self, chat_id: int) -> list[PlayerStatsEntry]:
         with self.session_factory() as session:
             rows = session.scalars(
@@ -505,31 +543,96 @@ class DatabaseStore:
                 .order_by(ChatGameModel.id.asc())
             ).all()
 
-            totals: dict[str, dict[str, Decimal | int]] = {}
+            totals: dict[str, dict[str, Decimal | int | datetime | None | Counter[Decimal]]] = {}
             for game_row in rows:
+                duration_minutes: int | None = None
+                if game_row.finalized_at is not None and game_row.created_at is not None:
+                    duration = game_row.finalized_at - game_row.created_at
+                    duration_minutes = max(0, int(duration.total_seconds() // 60))
+
                 for player_row in game_row.players:
                     item = totals.setdefault(
                         player_row.player_name,
                         {
                             "games_played": 0,
                             "total_net": Decimal("0.00"),
+                            "total_buyin": Decimal("0.00"),
+                            "total_out": Decimal("0.00"),
                             "wins": 0,
                             "losses": 0,
+                            "buyin_entries": 0,
+                            "rebuys": 0,
+                            "games_with_rebuys": 0,
+                            "duration_games": 0,
+                            "total_duration_minutes": 0,
+                            "last_played_at": None,
+                            "buyin_amounts": Counter(),
                         },
                     )
-                    net = (Decimal(str(player_row.out)) - Decimal(str(player_row.buyin))).quantize(Decimal("0.01"))
+                    buyin = Decimal(str(player_row.buyin)).quantize(Decimal("0.01"))
+                    out = Decimal(str(player_row.out)).quantize(Decimal("0.01"))
+                    net = (out - buyin).quantize(Decimal("0.01"))
+                    buyin_amounts = [
+                        Decimal(str(entry.amount)).quantize(Decimal("0.01"))
+                        for entry in game_row.buyin_entries
+                        if entry.player_name == player_row.player_name and Decimal(str(entry.amount)) > 0
+                    ]
+                    buyin_amounts.extend(
+                        Decimal(str(message.amount)).quantize(Decimal("0.01"))
+                        for message in game_row.interactive_messages
+                        if (
+                            message.player_name == player_row.player_name
+                            and message.phase == "buyin"
+                            and Decimal(str(message.amount)) > 0
+                        )
+                    )
+                    if not buyin_amounts and buyin > 0:
+                        buyin_amounts = [buyin]
+                    buyin_entry_count = len(buyin_amounts)
+
                     item["games_played"] = int(item["games_played"]) + 1
                     item["total_net"] = Decimal(item["total_net"]) + net
+                    item["total_buyin"] = Decimal(item["total_buyin"]) + buyin
+                    item["total_out"] = Decimal(item["total_out"]) + out
+                    item["buyin_entries"] = int(item["buyin_entries"]) + buyin_entry_count
+                    item["rebuys"] = int(item["rebuys"]) + max(0, buyin_entry_count - 1)
+                    if buyin_entry_count > 1:
+                        item["games_with_rebuys"] = int(item["games_with_rebuys"]) + 1
+                    for amount in buyin_amounts:
+                        counter = item["buyin_amounts"]
+                        if isinstance(counter, Counter):
+                            counter[amount] += 1
                     if net > 0:
                         item["wins"] = int(item["wins"]) + 1
                     elif net < 0:
                         item["losses"] = int(item["losses"]) + 1
+                    if duration_minutes is not None:
+                        item["duration_games"] = int(item["duration_games"]) + 1
+                        item["total_duration_minutes"] = int(item["total_duration_minutes"]) + duration_minutes
+                    played_at = game_row.finalized_at or game_row.created_at
+                    last_played_at = item["last_played_at"]
+                    if played_at is not None and (last_played_at is None or played_at > last_played_at):
+                        item["last_played_at"] = played_at
 
             results: list[PlayerStatsEntry] = []
             for player_name, item in totals.items():
                 games_played = int(item["games_played"])
                 total_net = Decimal(item["total_net"]).quantize(Decimal("0.01"))
+                total_buyin = Decimal(item["total_buyin"]).quantize(Decimal("0.01"))
+                total_out = Decimal(item["total_out"]).quantize(Decimal("0.01"))
                 average_net = (total_net / games_played).quantize(Decimal("0.01")) if games_played else Decimal("0.00")
+                average_buyin = (total_buyin / games_played).quantize(Decimal("0.01")) if games_played else Decimal("0.00")
+                average_out = (total_out / games_played).quantize(Decimal("0.01")) if games_played else Decimal("0.00")
+                duration_games = int(item["duration_games"])
+                average_duration_minutes = (
+                    int(int(item["total_duration_minutes"]) / duration_games)
+                    if duration_games
+                    else None
+                )
+                buyin_amounts = item["buyin_amounts"]
+                common_buyins = ()
+                if isinstance(buyin_amounts, Counter):
+                    common_buyins = tuple(amount for amount, _ in buyin_amounts.most_common(3))
                 results.append(
                     PlayerStatsEntry(
                         player_name=player_name,
@@ -538,9 +641,34 @@ class DatabaseStore:
                         average_net=average_net,
                         wins=int(item["wins"]),
                         losses=int(item["losses"]),
+                        total_buyin=total_buyin,
+                        average_buyin=average_buyin,
+                        average_out=average_out,
+                        buyin_entries=int(item["buyin_entries"]),
+                        rebuys=int(item["rebuys"]),
+                        games_with_rebuys=int(item["games_with_rebuys"]),
+                        common_buyins=common_buyins,
+                        average_duration_minutes=average_duration_minutes,
+                        last_played_at=item["last_played_at"] if isinstance(item["last_played_at"], datetime) else None,
                     )
                 )
             return sorted(results, key=lambda item: (item.total_net, item.average_net, item.player_name), reverse=True)
+
+    def find_player_name_for_telegram_user(self, chat_id: int, telegram_user_id: int | None) -> str | None:
+        if telegram_user_id is None:
+            return None
+        with self.session_factory() as session:
+            return session.scalar(
+                select(InteractiveGameMessageModel.player_name)
+                .join(ChatGameModel, ChatGameModel.id == InteractiveGameMessageModel.game_id)
+                .where(
+                    ChatGameModel.chat_id == chat_id,
+                    ChatGameModel.status == "closed",
+                    InteractiveGameMessageModel.telegram_user_id == telegram_user_id,
+                )
+                .order_by(ChatGameModel.id.desc(), InteractiveGameMessageModel.id.desc())
+                .limit(1)
+            )
 
     def list_game_amount_entries(self, session_id: int) -> list[GameAmountEntry]:
         with self.session_factory() as session:
