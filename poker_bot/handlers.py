@@ -606,16 +606,19 @@ def _is_github_commit_url(value: str) -> bool:
     )
 
 
-def _release_update_text(commit_url: str) -> str:
+def _release_update_text(commit_url: str, release_notes: str = "") -> str:
     safe_url = escape(commit_url, quote=True)
+    commit_sha = commit_url.rsplit("/commit/", 1)[-1].strip().split("?", 1)[0]
+    short_sha = escape(commit_sha[:7])
+    notes = release_notes.strip()
+    if notes:
+        changes = escape(notes)
+    else:
+        changes = tr("announce_update_default_notes")
     return (
         "<b>Обновление Poker Settlements Bot</b>\n\n"
-        "Что изменилось:\n"
-        "• /calc теперь показывает только результат игры и переводы, без статистики в конце.\n"
-        "• /stats показывает личную расширенную статистику игрока и проверяет активную подписку именно у него.\n"
-        "• /stats all показывает общую статистику чата в компактной таблице.\n"
-        "• В личной статистике появились докупки, типичные суммы входов, средняя длительность игры и дата последней игры.\n"
-        "• Обновлена справка и README с понятной инфографикой.\n\n"
+        f"Версия: <code>{short_sha}</code>\n\n"
+        f"Что изменилось:\n{changes}\n\n"
         f"Технические детали: <a href=\"{safe_url}\">коммит в GitHub</a>."
     )
 
@@ -1479,7 +1482,10 @@ async def announce_update_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE
         await message.reply_text(tr("system_command_forbidden"))
         return
 
-    commit_url = context.args[0].strip() if context.args else ""
+    command_text = (message.text or "").strip()
+    command_parts = command_text.split(maxsplit=2)
+    commit_url = command_parts[1].strip() if len(command_parts) > 1 else ""
+    release_notes = command_parts[2].strip() if len(command_parts) > 2 else ""
     if not _is_github_commit_url(commit_url):
         await message.reply_text(tr("announce_update_usage"), parse_mode=ParseMode.HTML)
         return
@@ -1490,7 +1496,7 @@ async def announce_update_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE
         await message.reply_text(tr("announce_update_no_chats"))
         return
 
-    text = _release_update_text(commit_url)
+    text = _release_update_text(commit_url, release_notes)
     sent = 0
     failed: list[str] = []
     for chat_id in chat_ids:

@@ -238,7 +238,13 @@ RU_CATALOG = Catalog(
         "addall_added_empty": "Добавлены: -",
         "addall_errors": "Ошибки:\n{errors}",
         "system_command_forbidden": "Эта системная команда доступна только супер-админу.",
-        "announce_update_usage": "Использование: <code>/announce_update https://github.com/owner/repo/commit/sha</code>",
+        "announce_update_usage": (
+            "Использование:\n"
+            "<code>/announce_update https://github.com/owner/repo/commit/sha\n"
+            "• Первое изменение\n"
+            "• Второе изменение</code>"
+        ),
+        "announce_update_default_notes": "Установлена новая версия бота. Подробности доступны по ссылке на коммит.",
         "announce_update_no_chats": "Не нашел групповых чатов для рассылки.",
         "announce_update_done": "Рассылка завершена.\nОтправлено: {sent}/{total}\nОшибок: {failed}\n{failed_preview}",
         "importhistory_chat_id_required": "Для импорта из личного чата укажите chat_id: /importhistory -1001234567890",
