@@ -386,17 +386,16 @@ async def _fee_setting_for_new_game(update: Update, context: ContextTypes.DEFAUL
     services = get_services()
     if not services.billing.chat_has_active_subscription(_chat_id(update)):
         return None
-    setting = services.store.get_chat_fee_setting(_chat_id(update))
+    if not await _is_fee_owner_or_admin(update, context):
+        return None
+    user_id = _require_user_id(update)
+    setting = services.store.get_chat_fee_setting(_chat_id(update), user_id)
     if setting is None:
         return None
-    if await _is_fee_owner_or_admin(update, context):
-        user_id = _require_user_id(update)
-        return replace(
-            setting,
-            owner_telegram_user_id=user_id,
-            dealer_name=_interactive_player_name(update),
-        )
-    return setting
+    dealer_name = _interactive_player_name(update)
+    if setting.dealer_name == dealer_name:
+        return setting
+    return replace(setting, dealer_name=dealer_name)
 
 
 async def _reply_private_info_for_non_admin(update: Update) -> bool:
@@ -438,7 +437,7 @@ def _help_text() -> str:
     if _premium_feature_enabled("analyze"):
         lines.append("/analyze - таблица и анализ расхождения")
     lines.append("/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы")
-    lines.append("/fee percent 5 | fixed 10 | off - fee владельца подписки")
+    lines.append("/fee percent 5 | fixed 10 | 0 - общая fee за игру, делится поровну между плательщиками")
     if _premium_feature_enabled("history"):
         lines.append("/history [N] - история последних игр")
     if _premium_feature_enabled("export_csv"):
@@ -506,7 +505,7 @@ def _help_text() -> str:
     if _premium_feature_enabled("analyze"):
         lines.append("/analyze - таблица и premium-анализ расхождения")
     lines.append("/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы")
-    lines.append("/fee percent 5 | fixed 10 | off - fee владельца подписки")
+    lines.append("/fee percent 5 | fixed 10 | 0 - общая fee за игру, делится поровну между плательщиками")
     if _premium_feature_enabled("history"):
         lines.append("/history [N] - история последних игр")
     if _premium_feature_enabled("export_csv"):
@@ -522,7 +521,7 @@ def _help_text() -> str:
             "/restart - пересобрать интерактивную игру из сообщений",
             "/list - проверить текущую таблицу",
             "/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы",
-            "/fee percent 5 | fixed 10 | off - fee владельца подписки",
+            "/fee percent 5 | fixed 10 | 0 - общая fee за игру, делится поровну между плательщиками",
             "",
             "<b>Подписка</b>",
             "/sub - планы подписки",
@@ -1360,27 +1359,50 @@ async def fee_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not services.billing.chat_has_active_subscription(chat_id):
         await message.reply_text(tr("fee_active_subscription_required"))
         return
-    if not await _is_fee_owner_or_admin(update, context):
-        await message.reply_text(tr("subscription_owner_only"))
-        return
+    can_manage_fee = await _is_fee_owner_or_admin(update, context)
 
     if not context.args:
-        setting = services.store.get_chat_fee_setting(chat_id)
-        if setting is None:
-            await message.reply_text(tr("fee_status_off"))
-        else:
-            await message.reply_text(
-                tr(
-                    "fee_status_on",
-                    mode=tr(f"fee_mode_{setting.fee_type}"),
-                    value=(
-                        f"{setting.fee_value.normalize()}%"
-                        if setting.fee_type == "percent"
-                        else eur(setting.fee_value)
-                    ),
-                    dealer=setting.dealer_name,
+        if can_manage_fee:
+            setting = services.store.get_chat_fee_setting(chat_id, user_id)
+            if setting is None:
+                await message.reply_text(tr("fee_status_off"))
+            else:
+                await message.reply_text(
+                    tr(
+                        "fee_status_on",
+                        mode=tr(f"fee_mode_{setting.fee_type}"),
+                        value=(
+                            f"{setting.fee_value.normalize()}%"
+                            if setting.fee_type == "percent"
+                            else eur(setting.fee_value)
+                        ),
+                        dealer=setting.dealer_name,
+                    )
                 )
-            )
+        else:
+            settings = services.store.list_chat_fee_settings(chat_id)
+            if not settings:
+                await message.reply_text(tr("fee_status_all_off"))
+            else:
+                lines = [tr("fee_status_all_header")]
+                for setting in settings:
+                    lines.append(
+                        tr(
+                            "fee_status_all_item",
+                            dealer=setting.dealer_name,
+                            mode=tr(f"fee_mode_{setting.fee_type}"),
+                            value=(
+                                f"{setting.fee_value.normalize()}%"
+                                if setting.fee_type == "percent"
+                                else eur(setting.fee_value)
+                            ),
+                        )
+                    )
+                await message.reply_text("\n".join(lines))
+        return
+
+    if not can_manage_fee:
+        await message.reply_text(tr("subscription_owner_only"))
         return
 
     latest = services.store.get_latest(chat_id)
@@ -1389,8 +1411,8 @@ async def fee_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     fee_type = context.args[0].lower()
-    if fee_type in {"off", "disable", "none"}:
-        services.store.clear_chat_fee_setting(chat_id)
+    if fee_type in {"0", "off", "disable", "none"} and len(context.args) == 1:
+        services.store.clear_chat_fee_setting(chat_id, user_id)
         await message.reply_text(tr("fee_disabled"))
         return
     if fee_type not in {"percent", "fixed"} or len(context.args) != 2:

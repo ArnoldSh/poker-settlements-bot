@@ -58,9 +58,7 @@ class FeeStoreTests(unittest.TestCase):
         first_game = self.store.start_new_game(-100, fee_setting=first_admin)
         self.store.complete_game(first_game.id, finalized_by_telegram_user_id=42)
 
-        from poker_bot.store import ChatFeeSetting
-
-        second_admin = ChatFeeSetting(
+        second_admin = self.store.set_chat_fee_setting(
             chat_id=-100,
             owner_telegram_user_id=84,
             fee_type=first_admin.fee_type,
@@ -73,6 +71,38 @@ class FeeStoreTests(unittest.TestCase):
         self.assertEqual(first_game.fee_dealer_name, "@first_admin")
         self.assertEqual(second_game.fee_owner_telegram_user_id, 84)
         self.assertEqual(second_game.fee_dealer_name, "@second_admin")
+
+    def test_settings_are_separate_for_each_fee_dealer(self) -> None:
+        self.store.set_chat_fee_setting(
+            chat_id=-100,
+            owner_telegram_user_id=42,
+            fee_type="percent",
+            fee_value=Decimal("0.50"),
+            dealer_name="@first_admin",
+        )
+        self.store.set_chat_fee_setting(
+            chat_id=-100,
+            owner_telegram_user_id=84,
+            fee_type="fixed",
+            fee_value=Decimal("10.00"),
+            dealer_name="@second_admin",
+        )
+
+        settings = self.store.list_chat_fee_settings(-100)
+        self.assertEqual(len(settings), 2)
+        self.assertEqual(
+            self.store.get_chat_fee_setting(-100, 42).fee_value,
+            Decimal("0.50"),
+        )
+        self.assertEqual(
+            self.store.get_chat_fee_setting(-100, 84).fee_value,
+            Decimal("10.00"),
+        )
+
+        self.store.clear_chat_fee_setting(-100, 42)
+
+        self.assertIsNone(self.store.get_chat_fee_setting(-100, 42))
+        self.assertIsNotNone(self.store.get_chat_fee_setting(-100, 84))
 
 
 if __name__ == "__main__":

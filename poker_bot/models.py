@@ -216,9 +216,12 @@ class UserSubscriptionModel(Base):
 
 class ChatFeeSettingModel(Base):
     __tablename__ = "chat_fee_settings"
+    __table_args__ = (
+        UniqueConstraint("chat_id", "owner_telegram_user_id", name="uq_chat_fee_setting_chat_owner"),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    chat_id: Mapped[int] = mapped_column(sa.BigInteger(), unique=True, index=True)
+    chat_id: Mapped[int] = mapped_column(sa.BigInteger(), index=True)
     owner_telegram_user_id: Mapped[int] = mapped_column(sa.BigInteger(), index=True)
     fee_type: Mapped[str] = mapped_column(String(16))
     fee_value: Mapped[float] = mapped_column(Numeric(12, 2))

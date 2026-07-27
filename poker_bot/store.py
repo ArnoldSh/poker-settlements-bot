@@ -253,12 +253,26 @@ class DatabaseStore:
             session.refresh(game_row)
             return self._to_session(game_row)
 
-    def get_chat_fee_setting(self, chat_id: int) -> ChatFeeSetting | None:
+    def get_chat_fee_setting(self, chat_id: int, owner_telegram_user_id: int) -> ChatFeeSetting | None:
         with self.session_factory() as session:
-            row = session.scalar(select(ChatFeeSettingModel).where(ChatFeeSettingModel.chat_id == chat_id))
+            row = session.scalar(
+                select(ChatFeeSettingModel).where(
+                    ChatFeeSettingModel.chat_id == chat_id,
+                    ChatFeeSettingModel.owner_telegram_user_id == owner_telegram_user_id,
+                )
+            )
             if row is None:
                 return None
             return self._to_fee_setting(row)
+
+    def list_chat_fee_settings(self, chat_id: int) -> list[ChatFeeSetting]:
+        with self.session_factory() as session:
+            rows = session.scalars(
+                select(ChatFeeSettingModel)
+                .where(ChatFeeSettingModel.chat_id == chat_id)
+                .order_by(ChatFeeSettingModel.dealer_name.asc())
+            ).all()
+            return [self._to_fee_setting(row) for row in rows]
 
     def set_chat_fee_setting(
         self,
@@ -273,7 +287,12 @@ class DatabaseStore:
         if fee_value <= 0:
             raise ValueError("Fee must be greater than zero.")
         with self.session_factory.begin() as session:
-            row = session.scalar(select(ChatFeeSettingModel).where(ChatFeeSettingModel.chat_id == chat_id))
+            row = session.scalar(
+                select(ChatFeeSettingModel).where(
+                    ChatFeeSettingModel.chat_id == chat_id,
+                    ChatFeeSettingModel.owner_telegram_user_id == owner_telegram_user_id,
+                )
+            )
             if row is None:
                 row = ChatFeeSettingModel(chat_id=chat_id)
                 session.add(row)
@@ -284,9 +303,14 @@ class DatabaseStore:
             session.flush()
             return self._to_fee_setting(row)
 
-    def clear_chat_fee_setting(self, chat_id: int) -> None:
+    def clear_chat_fee_setting(self, chat_id: int, owner_telegram_user_id: int) -> None:
         with self.session_factory.begin() as session:
-            session.execute(delete(ChatFeeSettingModel).where(ChatFeeSettingModel.chat_id == chat_id))
+            session.execute(
+                delete(ChatFeeSettingModel).where(
+                    ChatFeeSettingModel.chat_id == chat_id,
+                    ChatFeeSettingModel.owner_telegram_user_id == owner_telegram_user_id,
+                )
+            )
 
     def save_players_and_manual_buyins(
         self,
