@@ -29,7 +29,7 @@ class EntitlementPolicyTests(unittest.TestCase):
         self.assertTrue(policy.is_billing_exempt(42, -100))
         self.assertTrue(policy.has_premium_access(42, SubscriptionStub(is_active=False), -100))
 
-    def test_non_admin_needs_active_subscription(self) -> None:
+    def test_non_admin_needs_active_chat_subscription(self) -> None:
         policy = EntitlementPolicy(admin_user_id=42)
 
         self.assertFalse(policy.is_billing_exempt(100, 200))

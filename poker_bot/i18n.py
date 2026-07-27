@@ -105,6 +105,7 @@ RU_CATALOG = Catalog(
             "/list - показать текущую таблицу\n"
             "/analyze - показать таблицу и Premium-анализ расхождения\n"
             "/calc [direct|hub] [@hub] - завершить игру и посчитать переводы\n"
+            "/fee percent 5 | fixed 10 | off - настроить fee владельца подписки\n"
             "/history [N] - история последних игр\n"
             "/export_csv - выгрузить последнюю закрытую игру в CSV\n\n"
             "<b>Подписка</b>\n"
@@ -300,7 +301,20 @@ RU_CATALOG = Catalog(
         "stats_title_basic": "<b>Короткая статистика</b>",
         "stats_title": "<b>Статистика по чату</b>",
         "stats_empty": "Пока нет закрытых игр для статистики.",
-        "stats_personal_subscription_required": "Личная расширенная статистика доступна только игроку с активной подпиской. Общую статистику можно посмотреть через /stats all.",
+        "stats_personal_subscription_required": "Личная расширенная статистика доступна только в чате с активной подпиской. Общую статистику можно посмотреть через /stats all.",
+        "fee_active_subscription_required": "Настройка fee доступна только админу/владельцу активной подписки этого чата.",
+        "fee_change_during_game": "Нельзя менять fee во время открытой игры. Сначала завершите ее через /calc.",
+        "fee_usage": "Использование: /fee percent 5, /fee fixed 10, /fee off. Без аргументов — текущая настройка.",
+        "fee_invalid_value": "Fee должен быть больше нуля; процент не может превышать 100.",
+        "fee_status_off": "Fee в этом чате выключен.",
+        "fee_status_on": "Fee включен: {mode}, значение {value}. Базовый fee-dealer {dealer}; если игру запускает другой админ/владелец подписки, fee получит он.",
+        "fee_enabled": "Fee включен: {mode}, значение {value}. Fee получит админ/владелец подписки, запускающий игру.",
+        "fee_disabled": "Fee выключен для следующих игр.",
+        "fee_mode_percent": "процент от банка",
+        "fee_mode_fixed": "фиксированная сумма",
+        "fee_calc_header": "<b>Fee (отдельно от расчетов игры)</b>",
+        "fee_calc_summary": "{mode}: всего {total}; получает {dealer}.",
+        "fee_no_payers": "Плательщиков fee нет.",
         "stats_item_basic": "• {name} {total} | игр: {games}",
         "stats_item": "{index}. {name} {total} | игр: {games} | средний итог: {average} | плюсовых: {wins} | минусовых: {losses}",
         "highlights_title": "<b>Итоги</b>",

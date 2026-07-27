@@ -68,9 +68,9 @@ class EntitlementPolicy:
     def has_premium_access(
         self,
         telegram_user_id: int | None,
-        subscription: SubscriptionAccess | None,
+        chat_subscription: SubscriptionAccess | None,
         chat_id: int | None = None,
     ) -> bool:
         if self.is_billing_exempt(telegram_user_id, chat_id):
             return True
-        return bool(subscription and subscription.is_active)
+        return bool(chat_subscription and chat_subscription.is_active)

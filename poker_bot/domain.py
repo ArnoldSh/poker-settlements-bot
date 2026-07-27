@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 from poker_bot.formatting import MONEY_Q, decimal_amount, eur
 from poker_bot.i18n import tr
@@ -62,6 +62,54 @@ class Transfer:
 
     def __str__(self) -> str:
         return f"{self.frm} -> {self.to}: {eur(self.amount)}"
+
+
+@dataclass(frozen=True)
+class FeeBreakdown:
+    fee_type: str
+    fee_value: Decimal
+    dealer_name: str
+    total: Decimal
+    transfers: tuple[Transfer, ...]
+
+
+def calculate_fee(
+    game: Game,
+    fee_type: str | None,
+    fee_value: Decimal | None,
+    dealer_name: str | None,
+) -> FeeBreakdown | None:
+    if fee_type not in {"percent", "fixed"} or fee_value is None or fee_value <= 0 or not dealer_name:
+        return None
+
+    payers = sorted(
+        (
+            player.name
+            for player in game.players.values()
+            if player.name.casefold() != dealer_name.casefold()
+        ),
+        key=str.casefold,
+    )
+    if not payers:
+        return FeeBreakdown(fee_type, fee_value, dealer_name, Decimal("0.00"), ())
+
+    if fee_type == "percent":
+        total = (game.total_buyin * fee_value / Decimal("100")).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
+    else:
+        total = fee_value.quantize(MONEY_Q, rounding=ROUND_HALF_UP)
+
+    total_cents = int((total * 100).to_integral_value(rounding=ROUND_HALF_UP))
+    base_cents, remainder = divmod(total_cents, len(payers))
+    transfers = tuple(
+        Transfer(
+            payer,
+            dealer_name,
+            (Decimal(base_cents + (1 if index < remainder else 0)) / 100).quantize(MONEY_Q),
+        )
+        for index, payer in enumerate(payers)
+        if base_cents + (1 if index < remainder else 0) > 0
+    )
+    return FeeBreakdown(fee_type, fee_value, dealer_name, total, transfers)
 
 
 def settle_direct(nets: dict[str, Decimal]) -> list[Transfer]:
@@ -126,4 +174,3 @@ def settle_hub(nets: dict[str, Decimal], hub: str | None = None) -> tuple[str, l
             transfers.append(Transfer(hub_name, name, net))
 
     return hub_name, transfers
-

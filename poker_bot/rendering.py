@@ -3,7 +3,7 @@ from __future__ import annotations
 from decimal import Decimal
 from html import escape
 
-from poker_bot.domain import Game, Transfer
+from poker_bot.domain import FeeBreakdown, Game, Transfer
 from poker_bot.formatting import MONEY_Q, eur
 from poker_bot.i18n import tr
 from poker_bot.store import GameAmountEntry, GameHistoryEntry, PlayerStatsEntry, SavedGroupSnapshot
@@ -110,6 +110,18 @@ def render_basic_transfers(header: str, transfers: list[Transfer]) -> str:
         f"{tr('calc_transfers_header')}\n"
         f"{'\n'.join(transfer_lines)}\n\n"
         f"{tr('calc_summary', count=len(transfers), total=eur(total))}"
+    )
+
+
+def render_fee_breakdown(fee: FeeBreakdown) -> str:
+    mode = tr(f"fee_mode_{fee.fee_type}")
+    transfer_lines = [f"{transfer.frm} -> {transfer.to} {eur(transfer.amount)}" for transfer in fee.transfers]
+    if not transfer_lines:
+        transfer_lines = [tr("fee_no_payers")]
+    return (
+        f"{tr('fee_calc_header')}\n"
+        f"{tr('fee_calc_summary', mode=mode, total=eur(fee.total), dealer=fee.dealer_name)}\n"
+        f"{'\n'.join(transfer_lines)}"
     )
 
 

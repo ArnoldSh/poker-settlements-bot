@@ -167,6 +167,17 @@ class StripeBillingService:
         snapshot = self.get_chat_subscription(chat_id)
         return bool(snapshot and snapshot.is_active)
 
+    def user_owns_active_chat_subscription(self, chat_id: int, telegram_user_id: int) -> bool:
+        with self.session_factory() as session:
+            subscription = session.scalar(
+                select(UserSubscriptionModel).where(
+                    UserSubscriptionModel.requested_chat_id == chat_id,
+                    UserSubscriptionModel.telegram_user_id == telegram_user_id,
+                    UserSubscriptionModel.status.in_(ACTIVE_SUBSCRIPTION_STATUSES),
+                )
+            )
+            return bool(subscription and self._snapshot(subscription).is_active)
+
     def get_plan_limits(self, plan_code: str | None) -> SubscriptionPlanLimits | None:
         if not plan_code:
             return None

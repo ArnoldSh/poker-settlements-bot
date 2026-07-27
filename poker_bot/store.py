@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from poker_bot.domain import Game
 from poker_bot.models import (
     ChatAdminPermissionModel,
+    ChatFeeSettingModel,
     ChatGameModel,
     ChatLimitBoostModel,
     GameBuyinEntryModel,
@@ -35,6 +36,10 @@ class GameSession:
     finalized_by_telegram_user_id: int | None = None
     finalized_at: datetime | None = None
     created_at: datetime | None = None
+    fee_type: str | None = None
+    fee_value: Decimal | None = None
+    fee_owner_telegram_user_id: int | None = None
+    fee_dealer_name: str | None = None
 
     @property
     def is_open(self) -> bool:
@@ -89,6 +94,15 @@ class PlayerStatsEntry:
 
 
 @dataclass(frozen=True)
+class ChatFeeSetting:
+    chat_id: int
+    owner_telegram_user_id: int
+    fee_type: str
+    fee_value: Decimal
+    dealer_name: str
+
+
+@dataclass(frozen=True)
 class GameAmountEntry:
     player_name: str
     phase: str
@@ -129,6 +143,7 @@ class DatabaseStore:
         created_by_telegram_user_id: int | None = None,
         player_names: list[str] | None = None,
         input_mode: str = "manual",
+        fee_setting: ChatFeeSetting | None = None,
     ) -> GameSession:
         with self.session_factory.begin() as session:
             session.execute(
@@ -143,6 +158,10 @@ class DatabaseStore:
                 input_mode=input_mode,
                 interactive_phase="buyin" if input_mode == "interactive" else None,
                 created_by_telegram_user_id=created_by_telegram_user_id,
+                fee_type=fee_setting.fee_type if fee_setting else None,
+                fee_value=float(fee_setting.fee_value) if fee_setting else None,
+                fee_owner_telegram_user_id=fee_setting.owner_telegram_user_id if fee_setting else None,
+                fee_dealer_name=fee_setting.dealer_name if fee_setting else None,
             )
             session.add(game_row)
             session.flush()
@@ -233,6 +252,41 @@ class DatabaseStore:
             session.flush()
             session.refresh(game_row)
             return self._to_session(game_row)
+
+    def get_chat_fee_setting(self, chat_id: int) -> ChatFeeSetting | None:
+        with self.session_factory() as session:
+            row = session.scalar(select(ChatFeeSettingModel).where(ChatFeeSettingModel.chat_id == chat_id))
+            if row is None:
+                return None
+            return self._to_fee_setting(row)
+
+    def set_chat_fee_setting(
+        self,
+        chat_id: int,
+        owner_telegram_user_id: int,
+        fee_type: str,
+        fee_value: Decimal,
+        dealer_name: str,
+    ) -> ChatFeeSetting:
+        if fee_type not in {"percent", "fixed"}:
+            raise ValueError("Unsupported fee type.")
+        if fee_value <= 0:
+            raise ValueError("Fee must be greater than zero.")
+        with self.session_factory.begin() as session:
+            row = session.scalar(select(ChatFeeSettingModel).where(ChatFeeSettingModel.chat_id == chat_id))
+            if row is None:
+                row = ChatFeeSettingModel(chat_id=chat_id)
+                session.add(row)
+            row.owner_telegram_user_id = owner_telegram_user_id
+            row.fee_type = fee_type
+            row.fee_value = float(fee_value)
+            row.dealer_name = dealer_name
+            session.flush()
+            return self._to_fee_setting(row)
+
+    def clear_chat_fee_setting(self, chat_id: int) -> None:
+        with self.session_factory.begin() as session:
+            session.execute(delete(ChatFeeSettingModel).where(ChatFeeSettingModel.chat_id == chat_id))
 
     def save_players_and_manual_buyins(
         self,
@@ -772,6 +826,24 @@ class DatabaseStore:
             finalized_by_telegram_user_id=game_row.finalized_by_telegram_user_id,
             finalized_at=game_row.finalized_at,
             created_at=game_row.created_at,
+            fee_type=game_row.fee_type,
+            fee_value=(
+                Decimal(str(game_row.fee_value)).quantize(Decimal("0.01"))
+                if game_row.fee_value is not None
+                else None
+            ),
+            fee_owner_telegram_user_id=game_row.fee_owner_telegram_user_id,
+            fee_dealer_name=game_row.fee_dealer_name,
+        )
+
+    @staticmethod
+    def _to_fee_setting(row: ChatFeeSettingModel) -> ChatFeeSetting:
+        return ChatFeeSetting(
+            chat_id=row.chat_id,
+            owner_telegram_user_id=row.owner_telegram_user_id,
+            fee_type=row.fee_type,
+            fee_value=Decimal(str(row.fee_value)).quantize(Decimal("0.01")),
+            dealer_name=row.dealer_name,
         )
 
     @staticmethod

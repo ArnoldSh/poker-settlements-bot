@@ -113,6 +113,10 @@ class ChatGameModel(Base):
     created_by_telegram_user_id: Mapped[int | None] = mapped_column(sa.BigInteger(), nullable=True)
     finalized_by_telegram_user_id: Mapped[int | None] = mapped_column(sa.BigInteger(), nullable=True)
     finalized_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    fee_type: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    fee_value: Mapped[float | None] = mapped_column(Numeric(12, 2), nullable=True)
+    fee_owner_telegram_user_id: Mapped[int | None] = mapped_column(sa.BigInteger(), nullable=True)
+    fee_dealer_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -208,6 +212,19 @@ class UserSubscriptionModel(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     user: Mapped[TelegramUserModel] = relationship(back_populates="subscription")
+
+
+class ChatFeeSettingModel(Base):
+    __tablename__ = "chat_fee_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chat_id: Mapped[int] = mapped_column(sa.BigInteger(), unique=True, index=True)
+    owner_telegram_user_id: Mapped[int] = mapped_column(sa.BigInteger(), index=True)
+    fee_type: Mapped[str] = mapped_column(String(16))
+    fee_value: Mapped[float] = mapped_column(Numeric(12, 2))
+    dealer_name: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
 class StripeEventModel(Base):

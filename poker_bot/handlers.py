@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from html import escape
 from io import BytesIO
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 
 from telegram import InputFile, Update
 from telegram.constants import ParseMode
@@ -11,7 +13,7 @@ from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 from poker_bot.commentary import build_highlights
-from poker_bot.domain import Game, settle_direct, settle_hub
+from poker_bot.domain import Game, calculate_fee, settle_direct, settle_hub
 from poker_bot.exporting import build_game_csv
 from poker_bot.formatting import eur
 from poker_bot.history_import import (
@@ -33,6 +35,7 @@ from poker_bot.rendering import (
     render_stats_basic,
     render_stats,
     render_balance_analysis,
+    render_fee_breakdown,
     render_table,
     render_transfers,
 )
@@ -362,18 +365,38 @@ def _has_premium(update: Update) -> bool:
     return services.billing.chat_has_active_subscription(chat_id)
 
 
-def _has_player_subscription(update: Update) -> bool:
+async def _is_fee_owner_or_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     services = get_services()
     user_id = _telegram_user_id(update)
     chat_id = _chat_id(update)
     if user_id is None:
         return False
-    subscription = (
-        services.billing.refresh_subscription(user_id)
-        if services.billing.enabled
-        else services.billing.get_subscription(user_id)
-    )
-    return services.entitlements.has_premium_access(user_id, subscription, chat_id)
+    if services.billing.user_owns_active_chat_subscription(chat_id, user_id):
+        return True
+    if services.entitlements.is_chat_admin(user_id, chat_id):
+        return True
+    try:
+        member = await context.bot.get_chat_member(chat_id, user_id)
+    except TelegramError:
+        return False
+    return member.status in {"administrator", "creator", "owner"}
+
+
+async def _fee_setting_for_new_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    services = get_services()
+    if not services.billing.chat_has_active_subscription(_chat_id(update)):
+        return None
+    setting = services.store.get_chat_fee_setting(_chat_id(update))
+    if setting is None:
+        return None
+    if await _is_fee_owner_or_admin(update, context):
+        user_id = _require_user_id(update)
+        return replace(
+            setting,
+            owner_telegram_user_id=user_id,
+            dealer_name=_interactive_player_name(update),
+        )
+    return setting
 
 
 async def _reply_private_info_for_non_admin(update: Update) -> bool:
@@ -415,6 +438,7 @@ def _help_text() -> str:
     if _premium_feature_enabled("analyze"):
         lines.append("/analyze - таблица и анализ расхождения")
     lines.append("/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы")
+    lines.append("/fee percent 5 | fixed 10 | off - fee владельца подписки")
     if _premium_feature_enabled("history"):
         lines.append("/history [N] - история последних игр")
     if _premium_feature_enabled("export_csv"):
@@ -482,6 +506,7 @@ def _help_text() -> str:
     if _premium_feature_enabled("analyze"):
         lines.append("/analyze - таблица и premium-анализ расхождения")
     lines.append("/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы")
+    lines.append("/fee percent 5 | fixed 10 | off - fee владельца подписки")
     if _premium_feature_enabled("history"):
         lines.append("/history [N] - история последних игр")
     if _premium_feature_enabled("export_csv"):
@@ -497,6 +522,7 @@ def _help_text() -> str:
             "/restart - пересобрать интерактивную игру из сообщений",
             "/list - проверить текущую таблицу",
             "/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы",
+            "/fee percent 5 | fixed 10 | off - fee владельца подписки",
             "",
             "<b>Подписка</b>",
             "/sub - планы подписки",
@@ -887,6 +913,7 @@ async def newgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _chat_id(update),
         created_by_telegram_user_id=_telegram_user_id(update),
         input_mode="manual",
+        fee_setting=await _fee_setting_for_new_game(update, context),
     )
     services.store.record_product_event(
         "game_started",
@@ -1010,6 +1037,7 @@ async def startgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             _chat_id(update),
             created_by_telegram_user_id=user_id,
             player_names=group.player_names,
+            fee_setting=await _fee_setting_for_new_game(update, context),
         )
         services.store.record_product_event(
             "game_started_from_saved_group",
@@ -1058,6 +1086,7 @@ async def revanche(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         _chat_id(update),
         created_by_telegram_user_id=user_id,
         player_names=player_names,
+        fee_setting=await _fee_setting_for_new_game(update, context),
     )
     services.store.record_product_event(
         "game_started_revanche",
@@ -1307,7 +1336,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
         return
 
-    if not _has_player_subscription(update):
+    if not _has_premium(update):
         await _message(update).reply_text(tr("stats_personal_subscription_required"), parse_mode=ParseMode.HTML)
         return
 
@@ -1315,6 +1344,84 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     player_entry = next((entry for entry in entries if entry.player_name.lower() == player_name.lower()), None)
     response = render_player_stats(player_entry)
     await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
+
+
+async def fee_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if await _reply_private_info_for_non_admin(update):
+        return
+    _sync_user(update)
+    services = get_services()
+    message = _message(update)
+    chat_id = _chat_id(update)
+    user_id = _require_user_id(update)
+    if not services.billing.chat_has_active_subscription(chat_id):
+        await message.reply_text(tr("fee_active_subscription_required"))
+        return
+    if not await _is_fee_owner_or_admin(update, context):
+        await message.reply_text(tr("subscription_owner_only"))
+        return
+
+    if not context.args:
+        setting = services.store.get_chat_fee_setting(chat_id)
+        if setting is None:
+            await message.reply_text(tr("fee_status_off"))
+        else:
+            await message.reply_text(
+                tr(
+                    "fee_status_on",
+                    mode=tr(f"fee_mode_{setting.fee_type}"),
+                    value=(
+                        f"{setting.fee_value.normalize()}%"
+                        if setting.fee_type == "percent"
+                        else eur(setting.fee_value)
+                    ),
+                    dealer=setting.dealer_name,
+                )
+            )
+        return
+
+    latest = services.store.get_latest(chat_id)
+    if latest is not None and latest.is_open:
+        await message.reply_text(tr("fee_change_during_game"))
+        return
+
+    fee_type = context.args[0].lower()
+    if fee_type in {"off", "disable", "none"}:
+        services.store.clear_chat_fee_setting(chat_id)
+        await message.reply_text(tr("fee_disabled"))
+        return
+    if fee_type not in {"percent", "fixed"} or len(context.args) != 2:
+        await message.reply_text(tr("fee_usage"))
+        return
+
+    try:
+        fee_value = Decimal(context.args[1].replace(",", ".")).quantize(Decimal("0.01"))
+    except (InvalidOperation, ValueError):
+        await message.reply_text(tr("fee_invalid_value"))
+        return
+    if fee_value <= 0 or (fee_type == "percent" and fee_value > 100):
+        await message.reply_text(tr("fee_invalid_value"))
+        return
+
+    setting = services.store.set_chat_fee_setting(
+        chat_id=chat_id,
+        owner_telegram_user_id=user_id,
+        fee_type=fee_type,
+        fee_value=fee_value,
+        dealer_name=_interactive_player_name(update),
+    )
+    await message.reply_text(
+        tr(
+            "fee_enabled",
+            mode=tr(f"fee_mode_{setting.fee_type}"),
+            value=(
+                f"{setting.fee_value.normalize()}%"
+                if setting.fee_type == "percent"
+                else eur(setting.fee_value)
+            ),
+            dealer=setting.dealer_name,
+        )
+    )
 
 
 async def import_history_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1492,6 +1599,7 @@ async def calc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             hub_name = normalize_name(context.args[1])
 
     nets = session.game.nets()
+    fee = calculate_fee(session.game, session.fee_type, session.fee_value, session.fee_dealer_name)
     premium_enabled = _has_premium(update)
     highlights = build_highlights(nets) if premium_enabled else ""
 
@@ -1513,10 +1621,11 @@ async def calc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 "mode": mode,
                 "player_count": len(session.game.players),
                 "transfer_count": len(transfers),
+                "fee_total": str(fee.total) if fee else "0.00",
             },
         )
 
-    if not transfers:
+    if not transfers and not (fee and fee.transfers):
         if premium_enabled:
             await message.reply_text(
                 tr("calc_no_transfers", highlights=highlights),
@@ -1527,14 +1636,20 @@ async def calc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     if premium_enabled:
+        response = render_transfers(header, highlights, session.game, transfers)
+        if fee:
+            response = f"{response}\n\n{render_fee_breakdown(fee)}"
         await message.reply_text(
-            render_transfers(header, highlights, session.game, transfers),
+            response,
             parse_mode=ParseMode.HTML,
         )
         return
 
+    response = render_basic_transfers(header, transfers)
+    if fee:
+        response = f"{response}\n\n{render_fee_breakdown(fee)}"
     await message.reply_text(
-        render_basic_transfers(header, transfers),
+        response,
         parse_mode=ParseMode.HTML,
     )
 
@@ -1609,6 +1724,7 @@ def register_handlers(application: Application) -> None:
     application.add_handler(CommandHandler("boost", limit_boost))
     application.add_handler(CommandHandler("sub_status", subscription_status))
     application.add_handler(CommandHandler("sub_cancel", cancel_subscription))
+    application.add_handler(CommandHandler("fee", fee_cmd))
     if _premium_feature_enabled("sub_refund"):
         application.add_handler(CommandHandler("sub_refund", refund_subscription))
     application.add_handler(CommandHandler("newgame", newgame))
