@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+import importlib.util
 import unittest
 
-from poker_bot.handlers import _release_update_text
+DEPENDENCIES_AVAILABLE = (
+    importlib.util.find_spec("sqlalchemy") is not None
+    and importlib.util.find_spec("stripe") is not None
+)
+
+if DEPENDENCIES_AVAILABLE:
+    from poker_bot.handlers import _release_update_text
 
 
+@unittest.skipUnless(DEPENDENCIES_AVAILABLE, "stripe/sqlalchemy dependencies are not installed in this environment")
 class AnnounceUpdateRenderingTests(unittest.TestCase):
     def test_uses_notes_for_the_requested_commit(self) -> None:
         text = _release_update_text(

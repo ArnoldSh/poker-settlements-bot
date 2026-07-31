@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal, ROUND_HALF_UP
+from decimal import Decimal
 
 from poker_bot.formatting import MONEY_Q, decimal_amount, eur
 from poker_bot.i18n import tr
@@ -79,7 +79,7 @@ def calculate_fee(
     fee_value: Decimal | None,
     dealer_name: str | None,
 ) -> FeeBreakdown | None:
-    if fee_type not in {"percent", "fixed"} or fee_value is None or fee_value <= 0 or not dealer_name:
+    if fee_type != "fixed_per_player" or fee_value is None or fee_value <= 0 or not dealer_name:
         return None
 
     payers = sorted(
@@ -93,22 +93,12 @@ def calculate_fee(
     if not payers:
         return FeeBreakdown(fee_type, fee_value, dealer_name, Decimal("0.00"), ())
 
-    if fee_type == "percent":
-        total = (game.total_buyin * fee_value / Decimal("100")).quantize(MONEY_Q, rounding=ROUND_HALF_UP)
-    else:
-        total = fee_value.quantize(MONEY_Q, rounding=ROUND_HALF_UP)
-
-    total_cents = int((total * 100).to_integral_value(rounding=ROUND_HALF_UP))
-    base_cents, remainder = divmod(total_cents, len(payers))
+    amount_per_payer = fee_value.quantize(MONEY_Q)
     transfers = tuple(
-        Transfer(
-            payer,
-            dealer_name,
-            (Decimal(base_cents + (1 if index < remainder else 0)) / 100).quantize(MONEY_Q),
-        )
-        for index, payer in enumerate(payers)
-        if base_cents + (1 if index < remainder else 0) > 0
+        Transfer(payer, dealer_name, amount_per_payer)
+        for payer in payers
     )
+    total = (amount_per_payer * len(transfers)).quantize(MONEY_Q)
     return FeeBreakdown(fee_type, fee_value, dealer_name, total, transfers)
 
 

@@ -119,7 +119,7 @@ class DatabaseStore:
         with self.session_factory() as session:
             game_row = session.scalar(
                 select(ChatGameModel)
-                .where(ChatGameModel.chat_id == chat_id)
+                .where(ChatGameModel.chat_id == chat_id, ChatGameModel.status != "invalid")
                 .order_by(ChatGameModel.id.desc())
             )
             if game_row is None:
@@ -282,7 +282,7 @@ class DatabaseStore:
         fee_value: Decimal,
         dealer_name: str,
     ) -> ChatFeeSetting:
-        if fee_type not in {"percent", "fixed"}:
+        if fee_type != "fixed_per_player":
             raise ValueError("Unsupported fee type.")
         if fee_value <= 0:
             raise ValueError("Fee must be greater than zero.")
@@ -468,6 +468,17 @@ class DatabaseStore:
             game_row.status = "closed"
             game_row.finalized_by_telegram_user_id = finalized_by_telegram_user_id
             game_row.finalized_at = datetime.now(timezone.utc)
+            session.flush()
+            session.refresh(game_row)
+            return self._to_session(game_row)
+
+    def mark_game_invalid(self, chat_id: int, game_id: int) -> GameSession | None:
+        with self.session_factory.begin() as session:
+            game_row = session.get(ChatGameModel, game_id)
+            if game_row is None or game_row.chat_id != chat_id:
+                return None
+            game_row.status = "invalid"
+            game_row.interactive_phase = None
             session.flush()
             session.refresh(game_row)
             return self._to_session(game_row)

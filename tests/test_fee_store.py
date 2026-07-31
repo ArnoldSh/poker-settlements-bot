@@ -26,7 +26,7 @@ class FeeStoreTests(unittest.TestCase):
         setting = self.store.set_chat_fee_setting(
             chat_id=-100,
             owner_telegram_user_id=42,
-            fee_type="fixed",
+            fee_type="fixed_per_player",
             fee_value=Decimal("12.50"),
             dealer_name="@owner",
         )
@@ -35,7 +35,7 @@ class FeeStoreTests(unittest.TestCase):
         self.store.set_chat_fee_setting(
             chat_id=-100,
             owner_telegram_user_id=42,
-            fee_type="percent",
+            fee_type="fixed_per_player",
             fee_value=Decimal("5"),
             dealer_name="@owner",
         )
@@ -43,7 +43,7 @@ class FeeStoreTests(unittest.TestCase):
 
         self.assertIsNotNone(saved_game)
         assert saved_game is not None
-        self.assertEqual(saved_game.fee_type, "fixed")
+        self.assertEqual(saved_game.fee_type, "fixed_per_player")
         self.assertEqual(saved_game.fee_value, Decimal("12.50"))
         self.assertEqual(saved_game.fee_dealer_name, "@owner")
 
@@ -51,7 +51,7 @@ class FeeStoreTests(unittest.TestCase):
         first_admin = self.store.set_chat_fee_setting(
             chat_id=-100,
             owner_telegram_user_id=42,
-            fee_type="percent",
+            fee_type="fixed_per_player",
             fee_value=Decimal("5"),
             dealer_name="@first_admin",
         )
@@ -76,14 +76,14 @@ class FeeStoreTests(unittest.TestCase):
         self.store.set_chat_fee_setting(
             chat_id=-100,
             owner_telegram_user_id=42,
-            fee_type="percent",
+            fee_type="fixed_per_player",
             fee_value=Decimal("0.50"),
             dealer_name="@first_admin",
         )
         self.store.set_chat_fee_setting(
             chat_id=-100,
             owner_telegram_user_id=84,
-            fee_type="fixed",
+            fee_type="fixed_per_player",
             fee_value=Decimal("10.00"),
             dealer_name="@second_admin",
         )

@@ -365,7 +365,7 @@ def _has_premium(update: Update) -> bool:
     return services.billing.chat_has_active_subscription(chat_id)
 
 
-async def _is_fee_owner_or_admin(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
+def _can_manage_fee(update: Update) -> bool:
     services = get_services()
     user_id = _telegram_user_id(update)
     chat_id = _chat_id(update)
@@ -373,20 +373,14 @@ async def _is_fee_owner_or_admin(update: Update, context: ContextTypes.DEFAULT_T
         return False
     if services.billing.user_owns_active_chat_subscription(chat_id, user_id):
         return True
-    if services.entitlements.is_chat_admin(user_id, chat_id):
-        return True
-    try:
-        member = await context.bot.get_chat_member(chat_id, user_id)
-    except TelegramError:
-        return False
-    return member.status in {"administrator", "creator", "owner"}
+    return services.entitlements.is_super_admin(user_id)
 
 
 async def _fee_setting_for_new_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
     services = get_services()
     if not services.billing.chat_has_active_subscription(_chat_id(update)):
         return None
-    if not await _is_fee_owner_or_admin(update, context):
+    if not _can_manage_fee(update):
         return None
     user_id = _require_user_id(update)
     setting = services.store.get_chat_fee_setting(_chat_id(update), user_id)
@@ -433,11 +427,13 @@ def _help_text() -> str:
         "/list - текущая таблица",
         "/stats - личная статистика игрока",
         "/stats all - общая статистика по чату",
+        "/reset <ID> - пометить игру некорректной и убрать из статистики",
     ]
     if _premium_feature_enabled("analyze"):
         lines.append("/analyze - таблица и анализ расхождения")
     lines.append("/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы")
-    lines.append("/fee percent 5 | fixed 10 | 0 - общая fee за игру, делится поровну между плательщиками")
+    lines.append("/fee 5 | 0 - фиксированная fee с каждого плательщика или отключение")
+    lines.append("/reset <ID> - пометить игру некорректной и убрать из статистики")
     if _premium_feature_enabled("history"):
         lines.append("/history [N] - история последних игр")
     if _premium_feature_enabled("export_csv"):
@@ -505,7 +501,8 @@ def _help_text() -> str:
     if _premium_feature_enabled("analyze"):
         lines.append("/analyze - таблица и premium-анализ расхождения")
     lines.append("/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы")
-    lines.append("/fee percent 5 | fixed 10 | 0 - общая fee за игру, делится поровну между плательщиками")
+    lines.append("/fee 5 | 0 - фиксированная fee с каждого плательщика или отключение")
+    lines.append("/reset <ID> - пометить игру некорректной и убрать из статистики")
     if _premium_feature_enabled("history"):
         lines.append("/history [N] - история последних игр")
     if _premium_feature_enabled("export_csv"):
@@ -521,7 +518,8 @@ def _help_text() -> str:
             "/restart - пересобрать интерактивную игру из сообщений",
             "/list - проверить текущую таблицу",
             "/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы",
-            "/fee percent 5 | fixed 10 | 0 - общая fee за игру, делится поровну между плательщиками",
+            "/fee 5 | 0 - фиксированная fee с каждого плательщика или отключение",
+            "/reset <ID> - пометить игру некорректной и убрать из статистики",
             "",
             "<b>Подписка</b>",
             "/sub - планы подписки",
@@ -929,7 +927,7 @@ async def newgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await _message(update).reply_text(
         _join_text(
             [
-                tr("newgame_done"),
+                tr("newgame_done", game_id=session.id),
                 usage_warning or "",
                 _limits_text(update, subscription, user_id),
             ]
@@ -1053,7 +1051,7 @@ async def startgame(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await message.reply_text(
             _join_text(
                 [
-                    tr("startgame_done", name=group_name, players=", ".join(group.player_names)),
+                    tr("startgame_done", game_id=session.id, name=group_name, players=", ".join(group.player_names)),
                     usage_warning or "",
                     _limits_text(update, subscription, user_id),
                 ]
@@ -1102,7 +1100,7 @@ async def revanche(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await message.reply_text(
         _join_text(
             [
-                tr("revanche_done", players=", ".join(player_names)),
+                tr("revanche_done", game_id=session.id, players=", ".join(player_names)),
                 usage_warning or "",
                 _limits_text(update, subscription, user_id),
             ]
@@ -1348,6 +1346,40 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
 
 
+async def reset_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if await _reply_private_info_for_non_admin(update):
+        return
+    user_id = _sync_user(update)
+    services = get_services()
+    message = _message(update)
+    chat_id = _chat_id(update)
+    if not _has_premium(update):
+        await message.reply_text(tr("reset_premium_required"))
+        return
+    if len(context.args) != 1:
+        await message.reply_text(tr("reset_usage"), parse_mode=ParseMode.HTML)
+        return
+    try:
+        game_id = int(context.args[0])
+    except ValueError:
+        await message.reply_text(tr("reset_usage"), parse_mode=ParseMode.HTML)
+        return
+
+    session = services.store.mark_game_invalid(chat_id, game_id)
+    if session is None:
+        await message.reply_text(tr("reset_missing", game_id=game_id))
+        return
+
+    services.store.record_product_event(
+        "game_marked_invalid",
+        telegram_user_id=user_id,
+        chat_id=chat_id,
+        game_id=session.id,
+        properties={"status": "invalid"},
+    )
+    await message.reply_text(tr("reset_done", game_id=session.id))
+
+
 async def fee_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _reply_private_info_for_non_admin(update):
         return
@@ -1359,7 +1391,7 @@ async def fee_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not services.billing.chat_has_active_subscription(chat_id):
         await message.reply_text(tr("fee_active_subscription_required"))
         return
-    can_manage_fee = await _is_fee_owner_or_admin(update, context)
+    can_manage_fee = _can_manage_fee(update)
 
     if not context.args:
         if can_manage_fee:
@@ -1370,12 +1402,7 @@ async def fee_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 await message.reply_text(
                     tr(
                         "fee_status_on",
-                        mode=tr(f"fee_mode_{setting.fee_type}"),
-                        value=(
-                            f"{setting.fee_value.normalize()}%"
-                            if setting.fee_type == "percent"
-                            else eur(setting.fee_value)
-                        ),
+                        value=eur(setting.fee_value),
                         dealer=setting.dealer_name,
                     )
                 )
@@ -1390,12 +1417,7 @@ async def fee_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                         tr(
                             "fee_status_all_item",
                             dealer=setting.dealer_name,
-                            mode=tr(f"fee_mode_{setting.fee_type}"),
-                            value=(
-                                f"{setting.fee_value.normalize()}%"
-                                if setting.fee_type == "percent"
-                                else eur(setting.fee_value)
-                            ),
+                            value=eur(setting.fee_value),
                         )
                     )
                 await message.reply_text("\n".join(lines))
@@ -1410,40 +1432,39 @@ async def fee_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await message.reply_text(tr("fee_change_during_game"))
         return
 
-    fee_type = context.args[0].lower()
-    if fee_type in {"0", "off", "disable", "none"} and len(context.args) == 1:
+    first_arg = context.args[0].lower()
+    if first_arg in {"0", "off", "disable", "none"} and len(context.args) == 1:
         services.store.clear_chat_fee_setting(chat_id, user_id)
         await message.reply_text(tr("fee_disabled"))
         return
-    if fee_type not in {"percent", "fixed"} or len(context.args) != 2:
+    if len(context.args) == 1:
+        value_arg = context.args[0]
+    elif len(context.args) == 2 and first_arg == "fixed":
+        value_arg = context.args[1]
+    else:
         await message.reply_text(tr("fee_usage"))
         return
 
     try:
-        fee_value = Decimal(context.args[1].replace(",", ".")).quantize(Decimal("0.01"))
+        fee_value = Decimal(value_arg.replace(",", ".")).quantize(Decimal("0.01"))
     except (InvalidOperation, ValueError):
         await message.reply_text(tr("fee_invalid_value"))
         return
-    if fee_value <= 0 or (fee_type == "percent" and fee_value > 100):
+    if fee_value <= 0:
         await message.reply_text(tr("fee_invalid_value"))
         return
 
     setting = services.store.set_chat_fee_setting(
         chat_id=chat_id,
         owner_telegram_user_id=user_id,
-        fee_type=fee_type,
+        fee_type="fixed_per_player",
         fee_value=fee_value,
         dealer_name=_interactive_player_name(update),
     )
     await message.reply_text(
         tr(
             "fee_enabled",
-            mode=tr(f"fee_mode_{setting.fee_type}"),
-            value=(
-                f"{setting.fee_value.normalize()}%"
-                if setting.fee_type == "percent"
-                else eur(setting.fee_value)
-            ),
+            value=eur(setting.fee_value),
             dealer=setting.dealer_name,
         )
     )
@@ -1771,6 +1792,7 @@ def register_handlers(application: Application) -> None:
     application.add_handler(CommandHandler("removeAll", remove_all))
     application.add_handler(CommandHandler("list", list_cmd))
     application.add_handler(CommandHandler("stats", stats_cmd))
+    application.add_handler(CommandHandler("reset", reset_cmd))
     application.add_handler(CommandHandler("announce_update", announce_update_cmd))
     application.add_handler(CommandHandler("importhistory", import_history_cmd))
     if _premium_feature_enabled("analyze"):

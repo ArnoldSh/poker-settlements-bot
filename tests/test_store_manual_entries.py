@@ -65,6 +65,18 @@ class ManualEntryStoreTests(unittest.TestCase):
             ).all()
         self.assertEqual([Decimal(str(row.amount)) for row in rows], [Decimal("30.00"), Decimal("20.00")])
 
+    def test_invalid_game_is_excluded_from_latest_and_stats(self) -> None:
+        game = Game()
+        game.add_or_update("@ivan", Decimal("20"), Decimal("40"))
+        self.store.save_players(self.session.id, game)
+        self.store.complete_game(self.session.id, finalized_by_telegram_user_id=42)
+
+        invalid = self.store.mark_game_invalid(-100, self.session.id)
+        self.assertIsNotNone(invalid)
+        self.assertEqual(invalid.status, "invalid")
+        self.assertIsNone(self.store.get_latest(-100))
+        self.assertEqual(self.store.build_chat_player_stats(-100), [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -105,7 +105,7 @@ RU_CATALOG = Catalog(
             "/list - показать текущую таблицу\n"
             "/analyze - показать таблицу и Premium-анализ расхождения\n"
             "/calc [direct|hub] [@hub] - завершить игру и посчитать переводы\n"
-            "/fee percent 5 | fixed 10 | 0 - общая fee за игру, делится поровну между плательщиками\n"
+            "/fee 5 | 0 - фиксированная fee с каждого плательщика или отключение\n"
             "/history [N] - история последних игр\n"
             "/export_csv - выгрузить последнюю закрытую игру в CSV\n\n"
             "<b>Подписка</b>\n"
@@ -198,9 +198,9 @@ RU_CATALOG = Catalog(
         "plan_quarterly": "на 3 месяца",
         "plan_semiannual": "на полгода",
         "plan_yearly": "годовая",
-        "newgame_done": "Новая игра создана. Теперь можно добавлять игроков.",
+        "newgame_done": "Новая игра #{game_id} создана. Теперь можно добавлять игроков.",
         "newgame_interactive_done": (
-            "Интерактивная игра создана. Сейчас собираю входы: игроки отправляют в чат сообщения только с числами. "
+            "Интерактивная игра #{game_id} создана. Сейчас собираю входы: игроки отправляют в чат сообщения только с числами. "
             "Когда входы собраны, отправьте /finish, после этого начну собирать выходы."
         ),
         "interactive_buyins_finished": "Входы зафиксированы. Теперь собираю выходы: игроки снова отправляют сообщения только с числами.",
@@ -215,9 +215,13 @@ RU_CATALOG = Catalog(
         "groups_item": "• <b>{name}</b> ({count}) — {players}",
         "startgame_usage": "Использование: /startgame Friday Home Game",
         "startgame_missing_group": "Компания '{name}' не найдена.",
-        "startgame_done": "Игра создана из компании '{name}'.\nИгроки: {players}",
+        "startgame_done": "Игра #{game_id} создана из компании '{name}'.\nИгроки: {players}",
         "revanche_missing": "Нет закрытой игры, из которой можно собрать реванш.",
-        "revanche_done": "Реванш создан.\nИгроки: {players}",
+        "revanche_done": "Реванш #{game_id} создан.\nИгроки: {players}",
+        "reset_usage": "Использование: /reset <ID игры>",
+        "reset_premium_required": "Сброс игры доступен только в чате с активной подпиской.",
+        "reset_missing": "Игра #{game_id} в этом чате не найдена.",
+        "reset_done": "Игра #{game_id} помечена как некорректная и больше не будет попадать в статистику.",
         "group_players_empty": "Сначала добавьте игроков, потом можно сохранять компанию.",
         "no_active_game": "Нет текущей игры. Начните новую через /newgame.",
         "game_closed": "Эта игра уже закрыта. Чтобы начать новую, используйте /newgame.",
@@ -308,31 +312,27 @@ RU_CATALOG = Catalog(
         "stats_title": "<b>Статистика по чату</b>",
         "stats_empty": "Пока нет закрытых игр для статистики.",
         "stats_personal_subscription_required": "Личная расширенная статистика доступна только в чате с активной подпиской. Общую статистику можно посмотреть через /stats all.",
-        "fee_active_subscription_required": "Настройка fee доступна только админу/владельцу активной подписки этого чата.",
+        "fee_active_subscription_required": "Настройка fee доступна только владельцу активной подписки этого чата.",
         "fee_change_during_game": "Нельзя менять fee во время открытой игры. Сначала завершите ее через /calc.",
         "fee_usage": (
-            "Использование: /fee percent 5, /fee fixed 10, /fee 0. "
-            "Это общая комиссия за игру: она делится поровну между всеми плательщиками. "
+            "Использование: /fee 5 или /fee 0. "
+            "Указанная сумма взимается с каждого плательщика отдельно. "
             "Без аргументов — текущие настройки."
         ),
-        "fee_invalid_value": "Fee должен быть больше нуля; процент не может превышать 100.",
-        "fee_status_off": "Ваша fee выключена. Настроить: /fee percent 5 или /fee fixed 10.",
+        "fee_invalid_value": "Fee с человека должна быть больше нуля.",
+        "fee_status_off": "Ваша fee выключена. Настроить: /fee 5.",
         "fee_status_on": (
-            "Ваша fee: {mode}, значение {value}; fee-dealer {dealer}. "
-            "Это общая комиссия за игру, она делится поровну между плательщиками."
+            "Ваша fee: {value} с каждого плательщика; fee-dealer {dealer}."
         ),
         "fee_status_all_off": "Ни у одного fee-dealer комиссия не настроена.",
         "fee_status_all_header": "Текущие комиссии fee-dealer:",
-        "fee_status_all_item": "• {dealer}: {mode}, {value}",
+        "fee_status_all_item": "• {dealer}: {value} с человека",
         "fee_enabled": (
-            "Ваша fee включена: {mode}, значение {value}. "
-            "Это общая комиссия за игру, она будет поделена поровну между плательщиками."
+            "Ваша fee включена: {value} с каждого плательщика."
         ),
         "fee_disabled": "Ваша fee обнулена для следующих игр.",
-        "fee_mode_percent": "процент от банка",
-        "fee_mode_fixed": "фиксированная сумма",
         "fee_calc_header": "<b>Fee (отдельно от расчетов игры)</b>",
-        "fee_calc_summary": "{mode}: всего {total}; получает {dealer}.",
+        "fee_calc_summary": "{value} с человека; всего {total}; получает {dealer}.",
         "fee_no_payers": "Плательщиков fee нет.",
         "stats_item_basic": "• {name} {total} | игр: {games}",
         "stats_item": "{index}. {name} {total} | игр: {games} | средний итог: {average} | плюсовых: {wins} | минусовых: {losses}",

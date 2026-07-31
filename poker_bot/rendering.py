@@ -114,13 +114,12 @@ def render_basic_transfers(header: str, transfers: list[Transfer]) -> str:
 
 
 def render_fee_breakdown(fee: FeeBreakdown) -> str:
-    mode = tr(f"fee_mode_{fee.fee_type}")
     transfer_lines = [f"{transfer.frm} -> {transfer.to} {eur(transfer.amount)}" for transfer in fee.transfers]
     if not transfer_lines:
         transfer_lines = [tr("fee_no_payers")]
     return (
         f"{tr('fee_calc_header')}\n"
-        f"{tr('fee_calc_summary', mode=mode, total=eur(fee.total), dealer=fee.dealer_name)}\n"
+        f"{tr('fee_calc_summary', value=eur(fee.fee_value), total=eur(fee.total), dealer=fee.dealer_name)}\n"
         f"{'\n'.join(transfer_lines)}"
     )
 
@@ -232,29 +231,6 @@ def render_basic_calc_with_stats(
     stats_text: str,
 ) -> str:
     return f"{render_basic_transfers(header, transfers)}\n\n{stats_text}"
-
-
-def _render_stats_card(index: int, entry: PlayerStatsEntry) -> str:
-    net_label = _stats_net_label(entry.total_net)
-    return (
-        f"\n<b>{index}. {entry.player_name}</b>\n"
-        f"{net_label} {eur(entry.total_net)}\n"
-        f"Игры: {entry.games_played} | Средний итог: {eur(entry.average_net)}\n"
-        f"Плюсовых: {entry.wins} | Минусовых: {entry.losses}"
-    )
-
-
-def _render_stats_basic_row(entry: PlayerStatsEntry) -> str:
-    net_label = _stats_net_label(entry.total_net)
-    return f"• <b>{entry.player_name}</b> {net_label} {eur(entry.total_net)} | игр: {entry.games_played}"
-
-
-def _stats_net_label(amount: Decimal) -> str:
-    if amount > 0:
-        return "+"
-    if amount < 0:
-        return "-"
-    return "="
 
 
 def _signed_money(amount: Decimal) -> str:
