@@ -160,6 +160,71 @@ class PlayerStatsStoreTests(unittest.TestCase):
         self.assertEqual((anna.wins, anna.losses), (1, 1))
         self.assertEqual(anna.average_duration_minutes, 300)
 
+    def test_frequent_players_are_sorted_by_shared_games_then_name(self) -> None:
+        played_at = datetime(2026, 7, 1, 18, 0, tzinfo=timezone.utc)
+        opponents = [
+            ("@bob", "@carol", "@dave"),
+            ("@bob", "@carol", "@dave"),
+            ("@bob",),
+            ("@bob",),
+        ]
+        with self.session_factory.begin() as session:
+            for index, game_opponents in enumerate(opponents):
+                game = ChatGameModel(
+                    chat_id=-100,
+                    status="closed",
+                    created_at=played_at + timedelta(days=index),
+                    finalized_at=played_at + timedelta(days=index, hours=5),
+                )
+                game.players.append(GamePlayerModel(player_name="@anna", buyin=100, out=100))
+                game.players.extend(
+                    GamePlayerModel(player_name=name, buyin=100, out=100)
+                    for name in game_opponents
+                )
+                session.add(game)
+
+        anna = next(
+            entry
+            for entry in self.store.build_chat_player_stats(-100)
+            if entry.player_name == "@anna"
+        )
+
+        self.assertEqual(
+            anna.frequent_players,
+            (("@bob", 4), ("@carol", 2), ("@dave", 2)),
+        )
+
+    def test_vs_stats_include_only_games_shared_by_both_players(self) -> None:
+        played_at = datetime(2026, 7, 1, 18, 0, tzinfo=timezone.utc)
+        games = [
+            (("@anna", 100, 150), ("@bob", 100, 50)),
+            (("@anna", 200, 160), ("@bob", 200, 240)),
+            (("@anna", 100, 500), ("@carol", 500, 100)),
+        ]
+        with self.session_factory.begin() as session:
+            for index, players in enumerate(games):
+                game = ChatGameModel(
+                    chat_id=-100,
+                    status="closed",
+                    created_at=played_at + timedelta(days=index),
+                    finalized_at=played_at + timedelta(days=index, hours=5),
+                )
+                game.players.extend(
+                    GamePlayerModel(player_name=name, buyin=buyin, out=out)
+                    for name, buyin, out in players
+                )
+                session.add(game)
+
+        vs = self.store.build_chat_vs_stats(-100, "@anna", "@bob")
+
+        self.assertEqual(vs.games_played, 2)
+        self.assertEqual(vs.first.total_buyin, Decimal("300.00"))
+        self.assertEqual(vs.first.total_out, Decimal("310.00"))
+        self.assertEqual(vs.first.total_net, Decimal("10.00"))
+        self.assertEqual(vs.first.average_net, Decimal("5.00"))
+        self.assertEqual(vs.second.total_net, Decimal("-10.00"))
+        self.assertEqual(vs.second.average_net, Decimal("-5.00"))
+
 
 if __name__ == "__main__":
     unittest.main()

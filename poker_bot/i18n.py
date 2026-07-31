@@ -313,6 +313,9 @@ RU_CATALOG = Catalog(
         "stats_title": "<b>Статистика по чату</b>",
         "stats_empty": "Пока нет закрытых игр для статистики.",
         "stats_personal_subscription_required": "Личная расширенная статистика доступна только в чате с активной подпиской. Общую статистику можно посмотреть через /stats all.",
+        "stats_vs_group_only": "VS-статистика доступна только в групповом чате.",
+        "stats_vs_usage": "Использование: /stats vs @player или /stats vs @player1 @player2",
+        "stats_vs_distinct_players": "Для VS-статистики укажите двух разных игроков.",
         "fee_active_subscription_required": "Настройка fee доступна только владельцу активной подписки этого чата.",
         "fee_change_during_game": "Нельзя менять fee во время открытой игры. Сначала завершите ее через /calc.",
         "fee_usage": (

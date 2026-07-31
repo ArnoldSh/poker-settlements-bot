@@ -13,6 +13,8 @@ DEPENDENCIES_AVAILABLE = all(
 
 if DEPENDENCIES_AVAILABLE:
     from poker_bot.handlers import stats_cmd
+    from poker_bot.store import VsPlayerStats, VsStatsEntry
+    from decimal import Decimal
 
 
 @unittest.skipUnless(DEPENDENCIES_AVAILABLE, "bot dependencies are not installed in this environment")
@@ -81,6 +83,38 @@ class PrivateStatsTests(unittest.IsolatedAsyncioTestCase):
             display_name="@admin",
         )
         billing.chat_has_active_subscription.assert_not_called()
+
+    async def test_group_vs_command_compares_two_explicit_players(self) -> None:
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=42, username="anna", first_name="Anna"),
+            effective_chat=SimpleNamespace(id=-100, type="supergroup"),
+            effective_message=message,
+        )
+        vs_entry = VsStatsEntry(
+            games_played=2,
+            first=VsPlayerStats("@anna", Decimal("200"), Decimal("220"), Decimal("20"), Decimal("10")),
+            second=VsPlayerStats("@bob", Decimal("200"), Decimal("180"), Decimal("-20"), Decimal("-10")),
+        )
+        store = SimpleNamespace(
+            build_chat_player_stats=Mock(return_value=[]),
+            build_chat_vs_stats=Mock(return_value=vs_entry),
+        )
+        services = SimpleNamespace(
+            billing=SimpleNamespace(
+                ensure_user=Mock(),
+                chat_has_active_subscription=Mock(return_value=True),
+            ),
+            store=store,
+            entitlements=SimpleNamespace(is_billing_exempt=lambda _user_id, _chat_id: False),
+        )
+
+        with patch("poker_bot.handlers.get_services", return_value=services):
+            await stats_cmd(update, SimpleNamespace(args=["vs", "@anna", "@bob"]))
+
+        store.build_chat_vs_stats.assert_called_once_with(-100, "@anna", "@bob")
+        sent_text = message.reply_text.await_args.args[0]
+        self.assertIn("Общих игр: 2", sent_text)
 
 
 if __name__ == "__main__":

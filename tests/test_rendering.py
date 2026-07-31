@@ -8,8 +8,14 @@ from decimal import Decimal
 DEPENDENCIES_AVAILABLE = importlib.util.find_spec("sqlalchemy") is not None
 
 if DEPENDENCIES_AVAILABLE:
-    from poker_bot.rendering import render_player_stats, render_stats, render_stats_basic
-    from poker_bot.store import PlayerStatsEntry
+    from poker_bot.rendering import (
+        render_player_stats,
+        render_stats,
+        render_stats_basic,
+        render_stats_help,
+        render_vs_stats,
+    )
+    from poker_bot.store import PlayerStatsEntry, VsPlayerStats, VsStatsEntry
 
 
 @unittest.skipUnless(DEPENDENCIES_AVAILABLE, "sqlalchemy dependency is not installed in this environment")
@@ -68,6 +74,7 @@ class RenderingStatsTests(unittest.TestCase):
                 first_played_at=played_at,
                 last_played_at=played_at,
                 last_game_amount=Decimal("-90.00"),
+                frequent_players=(("@bob", 8), ("@carol", 5)),
             )
         )
 
@@ -77,6 +84,8 @@ class RenderingStatsTests(unittest.TestCase):
         self.assertIn("Max lose", text)
         self.assertIn("Max разовый buy-in", text)
         self.assertIn("Первая игра", text)
+        self.assertLess(text.index("@bob"), text.index("@carol"))
+        self.assertIn("8 совместных игр", text)
         self.assertTrue(text.startswith("<pre>"))
         self.assertTrue(text.endswith("</pre>"))
         self.assertNotIn("```", text)
@@ -98,6 +107,27 @@ class RenderingStatsTests(unittest.TestCase):
         self.assertIn("&lt;dealer&amp;owner&gt;", player_text)
         self.assertNotIn("<dealer", chat_text)
         self.assertNotIn("<dealer", player_text)
+
+    def test_renders_vs_money_comparison(self) -> None:
+        text = render_vs_stats(
+            VsStatsEntry(
+                games_played=2,
+                first=VsPlayerStats("@anna", Decimal("300"), Decimal("310"), Decimal("10"), Decimal("5")),
+                second=VsPlayerStats("@bob", Decimal("300"), Decimal("290"), Decimal("-10"), Decimal("-5")),
+            )
+        )
+
+        self.assertIn("Общих игр: 2", text)
+        self.assertIn("+10,00 €", text)
+        self.assertIn("-10,00 €", text)
+        self.assertIn("@anna выше на 20,00 €", text)
+
+    def test_stats_help_explains_all_sections_and_fits_telegram_limit(self) -> None:
+        text = render_stats_help()
+
+        for value in ("Winrate", "Profit factor", "ROI", "Rebuys", "Длительность учтена", "VS-статистика"):
+            self.assertIn(value, text)
+        self.assertLessEqual(len(text), 4096)
 
 
 if __name__ == "__main__":

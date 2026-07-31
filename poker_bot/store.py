@@ -123,6 +123,23 @@ class PlayerStatsEntry:
     max_duration_minutes: int | None = None
     average_game_pot: Decimal = Decimal("0.00")
     max_game_pot: Decimal = Decimal("0.00")
+    frequent_players: tuple[tuple[str, int], ...] = ()
+
+
+@dataclass(frozen=True)
+class VsPlayerStats:
+    player_name: str
+    total_buyin: Decimal
+    total_out: Decimal
+    total_net: Decimal
+    average_net: Decimal
+
+
+@dataclass(frozen=True)
+class VsStatsEntry:
+    games_played: int
+    first: VsPlayerStats
+    second: VsPlayerStats
 
 
 @dataclass(frozen=True)
@@ -699,6 +716,54 @@ class DatabaseStore:
             aggregate_player_name=display_name,
         )
 
+    def build_chat_vs_stats(self, chat_id: int, first_name: str, second_name: str) -> VsStatsEntry:
+        requested_names = (first_name.lower(), second_name.lower())
+        totals = {
+            requested_names[0]: {"name": first_name, "buyin": Decimal("0.00"), "out": Decimal("0.00")},
+            requested_names[1]: {"name": second_name, "buyin": Decimal("0.00"), "out": Decimal("0.00")},
+        }
+        games_played = 0
+
+        with self.session_factory() as session:
+            rows = session.scalars(
+                select(ChatGameModel)
+                .where(ChatGameModel.chat_id == chat_id, ChatGameModel.status == "closed")
+                .order_by(ChatGameModel.id.asc())
+            ).all()
+            for game_row in rows:
+                players = {player.player_name.lower(): player for player in game_row.players}
+                if not all(name in players for name in requested_names):
+                    continue
+                games_played += 1
+                for name in requested_names:
+                    player = players[name]
+                    totals[name]["name"] = player.player_name
+                    totals[name]["buyin"] = Decimal(totals[name]["buyin"]) + Decimal(str(player.buyin))
+                    totals[name]["out"] = Decimal(totals[name]["out"]) + Decimal(str(player.out))
+
+        def player_stats(name: str) -> VsPlayerStats:
+            total_buyin = Decimal(totals[name]["buyin"]).quantize(Decimal("0.01"))
+            total_out = Decimal(totals[name]["out"]).quantize(Decimal("0.01"))
+            total_net = (total_out - total_buyin).quantize(Decimal("0.01"))
+            average_net = (
+                (total_net / games_played).quantize(Decimal("0.01"))
+                if games_played
+                else Decimal("0.00")
+            )
+            return VsPlayerStats(
+                player_name=str(totals[name]["name"]),
+                total_buyin=total_buyin,
+                total_out=total_out,
+                total_net=total_net,
+                average_net=average_net,
+            )
+
+        return VsStatsEntry(
+            games_played=games_played,
+            first=player_stats(requested_names[0]),
+            second=player_stats(requested_names[1]),
+        )
+
     def _build_player_stats(
         self,
         chat_ids: set[int],
@@ -761,6 +826,7 @@ class DatabaseStore:
                             "game_buyins": [],
                             "durations": [],
                             "game_pots": [],
+                            "frequent_players": Counter(),
                         },
                     )
                     buyin = Decimal(str(player_row.buyin)).quantize(Decimal("0.01"))
@@ -792,6 +858,13 @@ class DatabaseStore:
                     item["net_results"].append((played_at, net))
                     item["game_buyins"].append(buyin)
                     item["game_pots"].append(game_pot)
+                    frequent_players = item["frequent_players"]
+                    if isinstance(frequent_players, Counter):
+                        linked_names = player_names_by_chat.get(game_row.chat_id, set()) if player_names_by_chat else set()
+                        own_names = linked_names | (fallback_player_names or set()) | {player_row.player_name.lower()}
+                        for other_player in game_row.players:
+                            if other_player.player_name.lower() not in own_names:
+                                frequent_players[other_player.player_name] += 1
                     item["buyin_entries"] = int(item["buyin_entries"]) + buyin_entry_count
                     item["rebuys"] = int(item["rebuys"]) + max(0, buyin_entry_count - 1)
                     if buyin_entry_count > 1:
@@ -859,6 +932,15 @@ class DatabaseStore:
                 game_buyins = item["game_buyins"]
                 durations = item["durations"]
                 game_pots = item["game_pots"]
+                frequent_players = item["frequent_players"]
+                sorted_frequent_players = ()
+                if isinstance(frequent_players, Counter):
+                    sorted_frequent_players = tuple(
+                        sorted(
+                            frequent_players.items(),
+                            key=lambda pair: (-pair[1], pair[0].lower()),
+                        )
+                    )
                 all_buyins = list(buyin_amounts.elements()) if isinstance(buyin_amounts, Counter) else []
                 wins_with_dates = [(played_at, amount) for played_at, amount in net_results if amount > 0]
                 losses_with_dates = [(played_at, amount) for played_at, amount in net_results if amount < 0]
@@ -918,6 +1000,7 @@ class DatabaseStore:
                             if games_played else Decimal("0.00")
                         ),
                         max_game_pot=max(game_pots, default=Decimal("0.00")),
+                        frequent_players=sorted_frequent_players,
                     )
                 )
             return sorted(results, key=lambda item: (item.total_net, item.average_net, item.player_name), reverse=True)

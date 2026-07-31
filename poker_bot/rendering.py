@@ -6,7 +6,7 @@ from html import escape
 from poker_bot.domain import FeeBreakdown, Game, Transfer
 from poker_bot.formatting import MONEY_Q, eur
 from poker_bot.i18n import tr
-from poker_bot.store import GameAmountEntry, GameHistoryEntry, PlayerStatsEntry, SavedGroupSnapshot
+from poker_bot.store import GameAmountEntry, GameHistoryEntry, PlayerStatsEntry, SavedGroupSnapshot, VsStatsEntry
 
 
 def render_table(game: Game) -> str:
@@ -254,7 +254,98 @@ def render_player_stats(entry: PlayerStatsEntry | None) -> str:
         "ИГРЫ",
         _format_key_value_table(game_rows),
     ]
+    if entry.frequent_players:
+        frequent_rows = [
+            (player_name, f"{games_count} совместных игр")
+            for player_name, games_count in entry.frequent_players[:10]
+        ]
+        sections.extend(
+            [
+                "",
+                "ЧАСТЫЕ СОПЕРНИКИ",
+                _format_key_value_table(frequent_rows),
+            ]
+        )
     return f"<pre>{escape('\n'.join(sections))}</pre>"
+
+
+def render_vs_stats(entry: VsStatsEntry) -> str:
+    rows = [("Игрок", "Buy-in", "Out", "Итог", "Avg/game")]
+    for player in (entry.first, entry.second):
+        rows.append(
+            (
+                _fit(player.player_name, 14),
+                eur(player.total_buyin),
+                eur(player.total_out),
+                _signed_money(player.total_net),
+                _signed_money(player.average_net),
+            )
+        )
+    difference = entry.first.total_net - entry.second.total_net
+    if difference == 0:
+        comparison = "Итоги равны"
+    else:
+        leader = entry.first if difference > 0 else entry.second
+        comparison = f"{leader.player_name} выше на {eur(abs(difference))}"
+    content = "\n".join(
+        [
+            f"VS: {entry.first.player_name} / {entry.second.player_name}",
+            f"Общих игр: {entry.games_played}",
+            "",
+            _format_table(rows),
+            "",
+            comparison,
+        ]
+    )
+    return f"<pre>{escape(content)}</pre>"
+
+
+def render_stats_help() -> str:
+    return """<b>Справка по /stats</b>
+
+<b>Команды</b>
+<code>/stats</code> — ваша личная статистика.
+<code>/stats all</code> — компактная таблица игроков текущего чата.
+<code>/stats vs @player</code> — вы против указанного игрока.
+<code>/stats vs @player1 @player2</code> — сравнение двух игроков.
+<code>/stats help</code> — эта справка.
+
+<b>Результаты</b>
+• <b>Игр</b> — число закрытых игр игрока.
+• <b>Win / Lose / Draw</b> — игры с положительным, отрицательным и нулевым итогом. Например, выход €140 при buy-in €100 — win +€40.
+• <b>Winrate</b> — win / (win + lose). Draw не входит. Пример: 6 win и 4 lose = 60%.
+• <b>Общий итог</b> — сумма всех результатов: Σ(out − buy-in).
+• <b>Средний итог</b> — общий итог / количество игр.
+• <b>Median итог</b> — центральный результат после сортировки; меньше зависит от одного большого win/lose.
+• <b>Max win / Max lose</b> — лучший и худший результат одной игры.
+• <b>Сумма всех win / lose</b> — отдельно сумма плюсовых и минусовых результатов.
+• <b>Profit factor</b> — сумма win / модуль суммы lose. Например, €300 / €200 = 1,50.
+• <b>ROI</b> — общий итог / общий buy-in × 100%. Например, +€100 при buy-in €1000 = +10%.
+
+<b>Buy-in</b>
+• <b>Общий buy-in</b> — сумма закупов за все игры.
+• <b>Средний / Min / Max buy-in за игру</b> — статистика полного закупа игрока в каждой игре.
+• <b>Средний / Max разовый buy-in</b> — статистика отдельных входов и докупок.
+• <b>Всего входов</b> — начальные входы плюс rebuys.
+• <b>Входов за игру</b> — среднее число входов.
+• <b>Rebuys</b> — все входы после первого в каждой игре.
+• <b>Игр с rebuys</b> — игры, где входов было больше одного.
+• <b>Частые buy-in</b> — три наиболее часто встречающиеся суммы отдельных входов.
+
+<b>Win / Lose и игры</b>
+• <b>First / Last win/lose</b> — первая и последняя по дате игра соответствующего типа и её результат.
+• <b>Последняя игра</b> — дата и итог самой поздней игры.
+• <b>Текущая серия</b> — непрерывная серия win или lose; draw прерывает серию.
+• <b>Max win/lose streak</b> — самая длинная серия.
+• <b>Первая / Последняя игра</b> — крайние даты всех игр, включая импортированные.
+• <b>Период активности</b> — дней между первой и последней игрой.
+• <b>Средняя / короткая / длинная длительность</b> — время от создания игры до /calc. Старые и импортированные интервалы 0–1 минута не учитываются.
+• <b>Длительность учтена</b> — размер достоверной выборки времени, например 8 из 20 игр.
+• <b>Средний / максимальный банк</b> — сумма buy-in всех участников игры.
+• <b>Частые соперники</b> — количество совместных игр, по убыванию; при равенстве — по имени.
+
+<b>VS-статистика</b>
+Учитываются только закрытые игры текущего чата, где участвовали оба игрока. Для каждого суммируются buy-in, out и денежный итог только этих общих игр. Avg/game — средний итог по общей выборке. Оба игрока могут одновременно быть в плюсе или минусе, потому что в игре могли участвовать другие люди."""
 
 
 def render_calc_with_stats(

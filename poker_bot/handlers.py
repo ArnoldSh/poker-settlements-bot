@@ -31,9 +31,11 @@ from poker_bot.rendering import (
     render_basic_transfers,
     render_history,
     render_player_stats,
+    render_stats_help,
     render_saved_groups,
     render_stats_basic,
     render_stats,
+    render_vs_stats,
     render_balance_analysis,
     render_fee_breakdown,
     render_table,
@@ -437,6 +439,8 @@ def _help_text() -> str:
         "/list - текущая таблица",
         "/stats - личная статистика игрока",
         "/stats all - общая статистика по чату",
+        "/stats help - пояснение всех показателей",
+        "/stats vs @player | @player1 @player2 - сравнение по общим играм",
         "/reset &lt;ID&gt; - пометить игру некорректной и убрать из статистики",
     ]
     if _premium_feature_enabled("analyze"):
@@ -1336,7 +1340,15 @@ async def history_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    stats_action = context.args[0].lower() if context.args else ""
+    if stats_action == "help":
+        await _message(update).reply_text(render_stats_help(), parse_mode=ParseMode.HTML)
+        return
+
     if _is_private_chat(update):
+        if stats_action == "vs":
+            await _message(update).reply_text(tr("stats_vs_group_only"))
+            return
         user_id = _sync_user(update)
         if user_id is None:
             await _message(update).reply_text(tr("stats_empty"))
@@ -1368,9 +1380,33 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     _sync_user(update)
     services = get_services()
     entries = services.store.build_chat_player_stats(_chat_id(update))
-    if context.args and context.args[0].lower() == "all":
+    if stats_action == "all":
         response = render_stats(entries) if _has_premium(update) else render_stats_basic(entries)
         await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
+        return
+
+    if stats_action == "vs":
+        if not _has_premium(update):
+            await _message(update).reply_text(tr("stats_personal_subscription_required"), parse_mode=ParseMode.HTML)
+            return
+        vs_args = context.args[1:]
+        try:
+            if len(vs_args) == 1:
+                first_name = _stats_player_name(update, entries)
+                second_name = normalize_name(vs_args[0])
+            elif len(vs_args) == 2:
+                first_name = normalize_name(vs_args[0])
+                second_name = normalize_name(vs_args[1])
+            else:
+                raise ValueError
+        except ValueError:
+            await _message(update).reply_text(tr("stats_vs_usage"), parse_mode=ParseMode.HTML)
+            return
+        if not first_name or first_name.lower() == second_name.lower():
+            await _message(update).reply_text(tr("stats_vs_distinct_players"))
+            return
+        vs_entry = services.store.build_chat_vs_stats(_chat_id(update), first_name, second_name)
+        await _message(update).reply_text(render_vs_stats(vs_entry), parse_mode=ParseMode.HTML)
         return
 
     if not _has_premium(update):
