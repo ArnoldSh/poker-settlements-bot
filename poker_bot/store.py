@@ -90,6 +90,7 @@ class PlayerStatsEntry:
     games_with_rebuys: int = 0
     common_buyins: tuple[Decimal, ...] = ()
     average_duration_minutes: int | None = None
+    duration_games_count: int = 0
     last_played_at: datetime | None = None
     draws: int = 0
     median_net: Decimal = Decimal("0.00")
@@ -675,7 +676,12 @@ class DatabaseStore:
                 duration_minutes: int | None = None
                 if game_row.finalized_at is not None and game_row.created_at is not None:
                     duration = game_row.finalized_at - game_row.created_at
-                    duration_minutes = max(0, int(duration.total_seconds() // 60))
+                    duration_seconds = duration.total_seconds()
+                    # Historical imports use the same timestamp for creation and
+                    # finalization, so their real duration is unknown. Do not let
+                    # those zero-length records distort duration statistics.
+                    if duration_seconds > 0:
+                        duration_minutes = max(1, int(duration_seconds // 60))
 
                 game_pot = sum(
                     (Decimal(str(row.buyin)) for row in game_row.players),
@@ -817,6 +823,7 @@ class DatabaseStore:
                         games_with_rebuys=int(item["games_with_rebuys"]),
                         common_buyins=common_buyins,
                         average_duration_minutes=average_duration_minutes,
+                        duration_games_count=duration_games,
                         last_played_at=item["last_played_at"] if isinstance(item["last_played_at"], datetime) else None,
                         draws=games_played - int(item["wins"]) - int(item["losses"]),
                         median_net=median_net,

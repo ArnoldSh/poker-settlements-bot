@@ -28,7 +28,7 @@ class RenderingStatsTests(unittest.TestCase):
             ]
         )
 
-        self.assertTrue(text.startswith("```"))
+        self.assertTrue(text.startswith("СТАТИСТИКА ЧАТА\n\n"))
         self.assertIn("СТАТИСТИКА ЧАТА", text)
         self.assertIn("Win/Lose", text)
         self.assertIn("Winrate", text)
@@ -36,6 +36,7 @@ class RenderingStatsTests(unittest.TestCase):
         self.assertIn("60,0%", text)
         self.assertNotIn("<pre>", text)
         self.assertNotIn("<b>", text)
+        self.assertNotIn("```", text)
 
     def test_render_stats_basic_uses_same_text_table(self) -> None:
         entry = PlayerStatsEntry(
@@ -77,6 +78,7 @@ class RenderingStatsTests(unittest.TestCase):
         self.assertIn("Max разовый buy-in", text)
         self.assertIn("Первая игра", text)
         self.assertNotIn("<pre>", text)
+        self.assertNotIn("```", text)
 
 
 if __name__ == "__main__":

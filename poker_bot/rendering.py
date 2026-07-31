@@ -173,7 +173,7 @@ def render_stats(entries: list[PlayerStatsEntry]) -> str:
             )
         )
     table = _format_table(rows)
-    return _code_table("СТАТИСТИКА ЧАТА", table)
+    return _plain_table("СТАТИСТИКА ЧАТА", table)
 
 
 def render_stats_basic(entries: list[PlayerStatsEntry]) -> str:
@@ -233,6 +233,7 @@ def render_player_stats(entry: PlayerStatsEntry | None) -> str:
         ("Средняя длительность", _format_optional_duration(entry.average_duration_minutes)),
         ("Самая короткая", _format_optional_duration(entry.min_duration_minutes)),
         ("Самая длинная", _format_optional_duration(entry.max_duration_minutes)),
+        ("Длительность учтена", f"{entry.duration_games_count} из {entry.games_played} игр"),
         ("Средний банк игры", eur(entry.average_game_pot)),
         ("Максимальный банк", eur(entry.max_game_pot)),
     ]
@@ -252,7 +253,7 @@ def render_player_stats(entry: PlayerStatsEntry | None) -> str:
         "ИГРЫ",
         _format_key_value_table(game_rows),
     ]
-    return f"```\n{'\n'.join(sections)}\n```"
+    return "\n".join(sections)
 
 
 def render_calc_with_stats(
@@ -329,8 +330,8 @@ def _format_key_value_table(rows: list[tuple[str, str]]) -> str:
     return "\n".join(f"{label.ljust(width)}  {value}" for label, value in rows)
 
 
-def _code_table(title: str, table: str) -> str:
-    return f"```\n{title}\n\n{table}\n```"
+def _plain_table(title: str, table: str) -> str:
+    return f"{title}\n\n{table}"
 
 
 def _format_table(rows: list[tuple[str, ...]]) -> str:

@@ -437,13 +437,13 @@ def _help_text() -> str:
         "/list - текущая таблица",
         "/stats - личная статистика игрока",
         "/stats all - общая статистика по чату",
-        "/reset <ID> - пометить игру некорректной и убрать из статистики",
+        "/reset &lt;ID&gt; - пометить игру некорректной и убрать из статистики",
     ]
     if _premium_feature_enabled("analyze"):
         lines.append("/analyze - таблица и анализ расхождения")
     lines.append("/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы")
     lines.append("/fee 5 | 0 - фиксированная fee с каждого плательщика или отключение")
-    lines.append("/reset <ID> - пометить игру некорректной и убрать из статистики")
+    lines.append("/reset &lt;ID&gt; - пометить игру некорректной и убрать из статистики")
     if _premium_feature_enabled("history"):
         lines.append("/history [N] - история последних игр")
     if _premium_feature_enabled("export_csv"):
@@ -512,7 +512,7 @@ def _help_text() -> str:
         lines.append("/analyze - таблица и premium-анализ расхождения")
     lines.append("/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы")
     lines.append("/fee 5 | 0 - фиксированная fee с каждого плательщика или отключение")
-    lines.append("/reset <ID> - пометить игру некорректной и убрать из статистики")
+    lines.append("/reset &lt;ID&gt; - пометить игру некорректной и убрать из статистики")
     if _premium_feature_enabled("history"):
         lines.append("/history [N] - история последних игр")
     if _premium_feature_enabled("export_csv"):
@@ -529,7 +529,7 @@ def _help_text() -> str:
             "/list - проверить текущую таблицу",
             "/calc [direct|hub] [@hub] - закрыть игру и посчитать переводы",
             "/fee 5 | 0 - фиксированная fee с каждого плательщика или отключение",
-            "/reset <ID> - пометить игру некорректной и убрать из статистики",
+            "/reset &lt;ID&gt; - пометить игру некорректной и убрать из статистики",
             "",
             "<b>Подписка</b>",
             "/sub - планы подписки",
@@ -1343,7 +1343,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     entries = services.store.build_chat_player_stats(_chat_id(update))
     if context.args and context.args[0].lower() == "all":
         response = render_stats(entries) if _has_premium(update) else render_stats_basic(entries)
-        await _message(update).reply_text(response, parse_mode=ParseMode.MARKDOWN)
+        await _message(update).reply_text(response)
         return
 
     if not _has_premium(update):
@@ -1353,7 +1353,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     player_name = _stats_player_name(update, entries)
     player_entry = next((entry for entry in entries if entry.player_name.lower() == player_name.lower()), None)
     response = render_player_stats(player_entry)
-    await _message(update).reply_text(response, parse_mode=ParseMode.MARKDOWN)
+    await _message(update).reply_text(response)
 
 
 async def reset_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

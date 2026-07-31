@@ -66,12 +66,40 @@ class PlayerStatsStoreTests(unittest.TestCase):
         self.assertEqual(anna.buyin_entries, 5)
         self.assertEqual(anna.rebuys, 2)
         self.assertEqual(anna.average_duration_minutes, 300)
+        self.assertEqual(anna.duration_games_count, 3)
         self.assertEqual(anna.min_duration_minutes, 240)
         self.assertEqual(anna.max_duration_minutes, 360)
         self.assertEqual(anna.first_loss_amount, Decimal("-50.00"))
         self.assertEqual(anna.first_win_amount, Decimal("120.00"))
         self.assertEqual(anna.last_loss_amount, Decimal("-90.00"))
         self.assertEqual(anna.last_game_amount, Decimal("-90.00"))
+
+    def test_excludes_imported_games_with_unknown_duration(self) -> None:
+        played_at = datetime(2026, 7, 10, 18, 0, tzinfo=timezone.utc)
+        with self.session_factory.begin() as session:
+            real_game = ChatGameModel(
+                chat_id=-100,
+                status="closed",
+                created_at=played_at,
+                finalized_at=played_at + timedelta(hours=6),
+            )
+            imported_game = ChatGameModel(
+                chat_id=-100,
+                status="closed",
+                created_at=played_at + timedelta(days=1),
+                finalized_at=played_at + timedelta(days=1),
+            )
+            for game in (real_game, imported_game):
+                game.players.append(GamePlayerModel(player_name="@anna", buyin=100, out=100))
+                session.add(game)
+
+        anna = self.store.build_chat_player_stats(-100)[0]
+
+        self.assertEqual(anna.games_played, 2)
+        self.assertEqual(anna.duration_games_count, 1)
+        self.assertEqual(anna.average_duration_minutes, 360)
+        self.assertEqual(anna.min_duration_minutes, 360)
+        self.assertEqual(anna.max_duration_minutes, 360)
 
 
 if __name__ == "__main__":

@@ -218,7 +218,7 @@ RU_CATALOG = Catalog(
         "startgame_done": "Игра #{game_id} создана из компании '{name}'.\nИгроки: {players}",
         "revanche_missing": "Нет закрытой игры, из которой можно собрать реванш.",
         "revanche_done": "Реванш #{game_id} создан.\nИгроки: {players}",
-        "reset_usage": "Использование: /reset <ID игры>",
+        "reset_usage": "Использование: /reset &lt;ID игры&gt;",
         "reset_premium_required": "Сброс игры доступен только в чате с активной подпиской.",
         "reset_owner_required": "Сброс игры доступен только владельцу активной подписки этого чата.",
         "reset_missing": "Игра #{game_id} в этом чате не найдена.",
