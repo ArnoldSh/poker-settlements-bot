@@ -1343,7 +1343,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     entries = services.store.build_chat_player_stats(_chat_id(update))
     if context.args and context.args[0].lower() == "all":
         response = render_stats(entries) if _has_premium(update) else render_stats_basic(entries)
-        await _message(update).reply_text(response)
+        await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
         return
 
     if not _has_premium(update):
@@ -1353,7 +1353,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     player_name = _stats_player_name(update, entries)
     player_entry = next((entry for entry in entries if entry.player_name.lower() == player_name.lower()), None)
     response = render_player_stats(player_entry)
-    await _message(update).reply_text(response)
+    await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
 
 
 async def reset_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

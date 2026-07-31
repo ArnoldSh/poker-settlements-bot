@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from html import escape
 
 from poker_bot.domain import FeeBreakdown, Game, Transfer
 from poker_bot.formatting import MONEY_Q, eur
@@ -173,7 +174,7 @@ def render_stats(entries: list[PlayerStatsEntry]) -> str:
             )
         )
     table = _format_table(rows)
-    return _plain_table("СТАТИСТИКА ЧАТА", table)
+    return _html_table("СТАТИСТИКА ЧАТА", table)
 
 
 def render_stats_basic(entries: list[PlayerStatsEntry]) -> str:
@@ -253,7 +254,7 @@ def render_player_stats(entry: PlayerStatsEntry | None) -> str:
         "ИГРЫ",
         _format_key_value_table(game_rows),
     ]
-    return "\n".join(sections)
+    return f"<pre>{escape('\n'.join(sections))}</pre>"
 
 
 def render_calc_with_stats(
@@ -330,8 +331,8 @@ def _format_key_value_table(rows: list[tuple[str, str]]) -> str:
     return "\n".join(f"{label.ljust(width)}  {value}" for label, value in rows)
 
 
-def _plain_table(title: str, table: str) -> str:
-    return f"{title}\n\n{table}"
+def _html_table(title: str, table: str) -> str:
+    return f"<pre>{escape(f'{title}\n\n{table}')}</pre>"
 
 
 def _format_table(rows: list[tuple[str, ...]]) -> str:

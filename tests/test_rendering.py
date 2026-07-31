@@ -28,13 +28,13 @@ class RenderingStatsTests(unittest.TestCase):
             ]
         )
 
-        self.assertTrue(text.startswith("СТАТИСТИКА ЧАТА\n\n"))
+        self.assertTrue(text.startswith("<pre>СТАТИСТИКА ЧАТА\n\n"))
         self.assertIn("СТАТИСТИКА ЧАТА", text)
         self.assertIn("Win/Lose", text)
         self.assertIn("Winrate", text)
         self.assertIn("3/2", text)
         self.assertIn("60,0%", text)
-        self.assertNotIn("<pre>", text)
+        self.assertTrue(text.endswith("</pre>"))
         self.assertNotIn("<b>", text)
         self.assertNotIn("```", text)
 
@@ -77,8 +77,27 @@ class RenderingStatsTests(unittest.TestCase):
         self.assertIn("Max lose", text)
         self.assertIn("Max разовый buy-in", text)
         self.assertIn("Первая игра", text)
-        self.assertNotIn("<pre>", text)
+        self.assertTrue(text.startswith("<pre>"))
+        self.assertTrue(text.endswith("</pre>"))
         self.assertNotIn("```", text)
+
+    def test_stats_escape_player_names_for_telegram_html(self) -> None:
+        entry = PlayerStatsEntry(
+            player_name="<dealer&owner>",
+            games_played=1,
+            total_net=Decimal("0.00"),
+            average_net=Decimal("0.00"),
+            wins=0,
+            losses=0,
+        )
+
+        chat_text = render_stats([entry])
+        player_text = render_player_stats(entry)
+
+        self.assertIn("&lt;dealer&amp;", chat_text)
+        self.assertIn("&lt;dealer&amp;owner&gt;", player_text)
+        self.assertNotIn("<dealer", chat_text)
+        self.assertNotIn("<dealer", player_text)
 
 
 if __name__ == "__main__":
