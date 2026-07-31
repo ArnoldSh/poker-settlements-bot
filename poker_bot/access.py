@@ -12,6 +12,8 @@ class SubscriptionAccess(Protocol):
 
 
 class PermissionTableCache:
+    """Deprecated: retained for compatibility; production no longer wires it into access checks."""
+
     def __init__(self, session_factory: Any, ttl: timedelta) -> None:
         self.session_factory = session_factory
         self.ttl_seconds = max(0.0, ttl.total_seconds())
@@ -50,20 +52,17 @@ class PermissionTableCache:
 @dataclass
 class EntitlementPolicy:
     admin_user_id: int | None = None
-    permission_cache: PermissionTableCache | None = None
+    permission_cache: PermissionTableCache | None = None  # Deprecated and intentionally ignored.
 
     def is_super_admin(self, telegram_user_id: int | None) -> bool:
         return self.admin_user_id is not None and telegram_user_id == self.admin_user_id
 
     def is_chat_admin(self, telegram_user_id: int | None, chat_id: int | None) -> bool:
-        if self.is_super_admin(telegram_user_id):
-            return True
-        if self.permission_cache is None:
-            return False
-        return self.permission_cache.has_chat_admin_access(telegram_user_id, chat_id)
+        """Deprecated compatibility alias; table-backed permissions are intentionally ignored."""
+        return self.is_super_admin(telegram_user_id)
 
     def is_billing_exempt(self, telegram_user_id: int | None, chat_id: int | None = None) -> bool:
-        return self.is_chat_admin(telegram_user_id, chat_id)
+        return self.is_super_admin(telegram_user_id)
 
     def has_premium_access(
         self,

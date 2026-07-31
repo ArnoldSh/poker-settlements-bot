@@ -376,6 +376,16 @@ def _can_manage_fee(update: Update) -> bool:
     return services.entitlements.is_super_admin(user_id)
 
 
+def _can_reset_game(update: Update) -> bool:
+    user_id = _telegram_user_id(update)
+    if user_id is None:
+        return False
+    services = get_services()
+    if services.entitlements.is_super_admin(user_id):
+        return True
+    return services.billing.user_owns_active_chat_subscription(_chat_id(update), user_id)
+
+
 async def _fee_setting_for_new_game(update: Update, context: ContextTypes.DEFAULT_TYPE):
     services = get_services()
     if not services.billing.chat_has_active_subscription(_chat_id(update)):
@@ -1333,7 +1343,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     entries = services.store.build_chat_player_stats(_chat_id(update))
     if context.args and context.args[0].lower() == "all":
         response = render_stats(entries) if _has_premium(update) else render_stats_basic(entries)
-        await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
+        await _message(update).reply_text(response, parse_mode=ParseMode.MARKDOWN)
         return
 
     if not _has_premium(update):
@@ -1343,7 +1353,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     player_name = _stats_player_name(update, entries)
     player_entry = next((entry for entry in entries if entry.player_name.lower() == player_name.lower()), None)
     response = render_player_stats(player_entry)
-    await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
+    await _message(update).reply_text(response, parse_mode=ParseMode.MARKDOWN)
 
 
 async def reset_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1353,8 +1363,8 @@ async def reset_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     services = get_services()
     message = _message(update)
     chat_id = _chat_id(update)
-    if not _has_premium(update):
-        await message.reply_text(tr("reset_premium_required"))
+    if not _can_reset_game(update):
+        await message.reply_text(tr("reset_owner_required"))
         return
     if len(context.args) != 1:
         await message.reply_text(tr("reset_usage"), parse_mode=ParseMode.HTML)

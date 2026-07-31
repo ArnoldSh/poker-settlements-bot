@@ -91,6 +91,37 @@ class PlayerStatsEntry:
     common_buyins: tuple[Decimal, ...] = ()
     average_duration_minutes: int | None = None
     last_played_at: datetime | None = None
+    draws: int = 0
+    median_net: Decimal = Decimal("0.00")
+    max_win: Decimal = Decimal("0.00")
+    max_loss: Decimal = Decimal("0.00")
+    total_wins: Decimal = Decimal("0.00")
+    total_losses: Decimal = Decimal("0.00")
+    roi_percent: Decimal | None = None
+    profit_factor: Decimal | None = None
+    total_out: Decimal = Decimal("0.00")
+    min_buyin: Decimal = Decimal("0.00")
+    max_buyin: Decimal = Decimal("0.00")
+    average_single_buyin: Decimal = Decimal("0.00")
+    max_single_buyin: Decimal = Decimal("0.00")
+    first_played_at: datetime | None = None
+    first_win_at: datetime | None = None
+    first_win_amount: Decimal | None = None
+    last_win_at: datetime | None = None
+    last_win_amount: Decimal | None = None
+    first_loss_at: datetime | None = None
+    first_loss_amount: Decimal | None = None
+    last_loss_at: datetime | None = None
+    last_loss_amount: Decimal | None = None
+    last_game_amount: Decimal | None = None
+    current_streak_kind: str | None = None
+    current_streak: int = 0
+    max_win_streak: int = 0
+    max_loss_streak: int = 0
+    min_duration_minutes: int | None = None
+    max_duration_minutes: int | None = None
+    average_game_pot: Decimal = Decimal("0.00")
+    max_game_pot: Decimal = Decimal("0.00")
 
 
 @dataclass(frozen=True)
@@ -474,8 +505,13 @@ class DatabaseStore:
 
     def mark_game_invalid(self, chat_id: int, game_id: int) -> GameSession | None:
         with self.session_factory.begin() as session:
-            game_row = session.get(ChatGameModel, game_id)
-            if game_row is None or game_row.chat_id != chat_id:
+            game_row = session.scalar(
+                select(ChatGameModel).where(
+                    ChatGameModel.id == game_id,
+                    ChatGameModel.chat_id == chat_id,
+                )
+            )
+            if game_row is None:
                 return None
             game_row.status = "invalid"
             game_row.interactive_phase = None
@@ -605,6 +641,8 @@ class DatabaseStore:
             chat_id_queries = [
                 select(ChatGameModel.chat_id).distinct(),
                 select(InteractiveGameMessageModel.chat_id).distinct(),
+                # Deprecated ACL rows still help discover historical group chats;
+                # they no longer grant any runtime permissions.
                 select(ChatAdminPermissionModel.chat_id).distinct(),
                 select(ChatLimitBoostModel.chat_id).distinct(),
                 select(ProductMetricEventModel.chat_id).where(ProductMetricEventModel.chat_id.is_not(None)).distinct(),
@@ -632,13 +670,17 @@ class DatabaseStore:
                 .order_by(ChatGameModel.id.asc())
             ).all()
 
-            totals: dict[str, dict[str, Decimal | int | datetime | None | Counter[Decimal]]] = {}
+            totals: dict[str, dict[str, object]] = {}
             for game_row in rows:
                 duration_minutes: int | None = None
                 if game_row.finalized_at is not None and game_row.created_at is not None:
                     duration = game_row.finalized_at - game_row.created_at
                     duration_minutes = max(0, int(duration.total_seconds() // 60))
 
+                game_pot = sum(
+                    (Decimal(str(row.buyin)) for row in game_row.players),
+                    Decimal("0.00"),
+                ).quantize(Decimal("0.01"))
                 for player_row in game_row.players:
                     item = totals.setdefault(
                         player_row.player_name,
@@ -656,6 +698,10 @@ class DatabaseStore:
                             "total_duration_minutes": 0,
                             "last_played_at": None,
                             "buyin_amounts": Counter(),
+                            "net_results": [],
+                            "game_buyins": [],
+                            "durations": [],
+                            "game_pots": [],
                         },
                     )
                     buyin = Decimal(str(player_row.buyin)).quantize(Decimal("0.01"))
@@ -678,11 +724,15 @@ class DatabaseStore:
                     if not buyin_amounts and buyin > 0:
                         buyin_amounts = [buyin]
                     buyin_entry_count = len(buyin_amounts)
+                    played_at = game_row.finalized_at or game_row.created_at
 
                     item["games_played"] = int(item["games_played"]) + 1
                     item["total_net"] = Decimal(item["total_net"]) + net
                     item["total_buyin"] = Decimal(item["total_buyin"]) + buyin
                     item["total_out"] = Decimal(item["total_out"]) + out
+                    item["net_results"].append((played_at, net))
+                    item["game_buyins"].append(buyin)
+                    item["game_pots"].append(game_pot)
                     item["buyin_entries"] = int(item["buyin_entries"]) + buyin_entry_count
                     item["rebuys"] = int(item["rebuys"]) + max(0, buyin_entry_count - 1)
                     if buyin_entry_count > 1:
@@ -698,7 +748,7 @@ class DatabaseStore:
                     if duration_minutes is not None:
                         item["duration_games"] = int(item["duration_games"]) + 1
                         item["total_duration_minutes"] = int(item["total_duration_minutes"]) + duration_minutes
-                    played_at = game_row.finalized_at or game_row.created_at
+                        item["durations"].append(duration_minutes)
                     last_played_at = item["last_played_at"]
                     if played_at is not None and (last_played_at is None or played_at > last_played_at):
                         item["last_played_at"] = played_at
@@ -722,6 +772,35 @@ class DatabaseStore:
                 common_buyins = ()
                 if isinstance(buyin_amounts, Counter):
                     common_buyins = tuple(amount for amount, _ in buyin_amounts.most_common(3))
+                net_results = item["net_results"]
+                nets = [amount for _played_at, amount in net_results]
+                sorted_nets = sorted(nets)
+                if games_played % 2:
+                    median_net = sorted_nets[games_played // 2]
+                else:
+                    middle = games_played // 2
+                    median_net = ((sorted_nets[middle - 1] + sorted_nets[middle]) / 2).quantize(Decimal("0.01"))
+                positive_nets = [amount for amount in nets if amount > 0]
+                negative_nets = [amount for amount in nets if amount < 0]
+                total_wins = sum(positive_nets, Decimal("0.00")).quantize(Decimal("0.01"))
+                total_losses = sum(negative_nets, Decimal("0.00")).quantize(Decimal("0.01"))
+                roi_percent = (
+                    (total_net / total_buyin * 100).quantize(Decimal("0.1"))
+                    if total_buyin > 0
+                    else None
+                )
+                profit_factor = (
+                    (total_wins / abs(total_losses)).quantize(Decimal("0.01"))
+                    if total_losses < 0
+                    else None
+                )
+                game_buyins = item["game_buyins"]
+                durations = item["durations"]
+                game_pots = item["game_pots"]
+                all_buyins = list(buyin_amounts.elements()) if isinstance(buyin_amounts, Counter) else []
+                wins_with_dates = [(played_at, amount) for played_at, amount in net_results if amount > 0]
+                losses_with_dates = [(played_at, amount) for played_at, amount in net_results if amount < 0]
+                current_kind, current_count, max_win_streak, max_loss_streak = self._stats_streaks(nets)
                 results.append(
                     PlayerStatsEntry(
                         player_name=player_name,
@@ -739,9 +818,69 @@ class DatabaseStore:
                         common_buyins=common_buyins,
                         average_duration_minutes=average_duration_minutes,
                         last_played_at=item["last_played_at"] if isinstance(item["last_played_at"], datetime) else None,
+                        draws=games_played - int(item["wins"]) - int(item["losses"]),
+                        median_net=median_net,
+                        max_win=max(positive_nets, default=Decimal("0.00")),
+                        max_loss=min(negative_nets, default=Decimal("0.00")),
+                        total_wins=total_wins,
+                        total_losses=total_losses,
+                        roi_percent=roi_percent,
+                        profit_factor=profit_factor,
+                        total_out=total_out,
+                        min_buyin=min(game_buyins, default=Decimal("0.00")),
+                        max_buyin=max(game_buyins, default=Decimal("0.00")),
+                        average_single_buyin=(
+                            (total_buyin / int(item["buyin_entries"])).quantize(Decimal("0.01"))
+                            if int(item["buyin_entries"]) else Decimal("0.00")
+                        ),
+                        max_single_buyin=max(all_buyins, default=Decimal("0.00")),
+                        first_played_at=net_results[0][0] if net_results else None,
+                        first_win_at=wins_with_dates[0][0] if wins_with_dates else None,
+                        first_win_amount=wins_with_dates[0][1] if wins_with_dates else None,
+                        last_win_at=wins_with_dates[-1][0] if wins_with_dates else None,
+                        last_win_amount=wins_with_dates[-1][1] if wins_with_dates else None,
+                        first_loss_at=losses_with_dates[0][0] if losses_with_dates else None,
+                        first_loss_amount=losses_with_dates[0][1] if losses_with_dates else None,
+                        last_loss_at=losses_with_dates[-1][0] if losses_with_dates else None,
+                        last_loss_amount=losses_with_dates[-1][1] if losses_with_dates else None,
+                        last_game_amount=nets[-1] if nets else None,
+                        current_streak_kind=current_kind,
+                        current_streak=current_count,
+                        max_win_streak=max_win_streak,
+                        max_loss_streak=max_loss_streak,
+                        min_duration_minutes=min(durations) if durations else None,
+                        max_duration_minutes=max(durations) if durations else None,
+                        average_game_pot=(
+                            (sum(game_pots, Decimal("0.00")) / games_played).quantize(Decimal("0.01"))
+                            if games_played else Decimal("0.00")
+                        ),
+                        max_game_pot=max(game_pots, default=Decimal("0.00")),
                     )
                 )
             return sorted(results, key=lambda item: (item.total_net, item.average_net, item.player_name), reverse=True)
+
+    @staticmethod
+    def _stats_streaks(nets: list[Decimal]) -> tuple[str | None, int, int, int]:
+        current_kind: str | None = None
+        current_count = 0
+        max_win = 0
+        max_loss = 0
+        for net in nets:
+            kind = "win" if net > 0 else ("lose" if net < 0 else None)
+            if kind is None:
+                current_kind = None
+                current_count = 0
+                continue
+            if kind == current_kind:
+                current_count += 1
+            else:
+                current_kind = kind
+                current_count = 1
+            if kind == "win":
+                max_win = max(max_win, current_count)
+            else:
+                max_loss = max(max_loss, current_count)
+        return current_kind, current_count, max_win, max_loss
 
     def find_player_name_for_telegram_user(self, chat_id: int, telegram_user_id: int | None) -> str | None:
         if telegram_user_id is None:

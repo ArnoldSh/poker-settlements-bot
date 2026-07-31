@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from html import escape
 
 from poker_bot.domain import FeeBreakdown, Game, Transfer
 from poker_bot.formatting import MONEY_Q, eur
@@ -160,20 +159,21 @@ def render_stats(entries: list[PlayerStatsEntry]) -> str:
         return tr("stats_empty")
 
     rows = [
-        ("Игрок", "Игр", "Итог", "Средн."),
-        ("-" * 14, "---", "----------", "----------"),
+        ("Игрок", "Игр", "Win/Lose", "Winrate", "Итог", "Avg/game"),
     ]
     for entry in entries:
         rows.append(
             (
-                _fit(entry.player_name, 14),
+                _fit(entry.player_name, 12),
                 str(entry.games_played),
+                f"{entry.wins}/{entry.losses}",
+                _format_winrate(entry),
                 _signed_money(entry.total_net),
                 _signed_money(entry.average_net),
             )
         )
     table = _format_table(rows)
-    return f"{tr('stats_title')}\n<pre>{escape(table)}</pre>"
+    return _code_table("СТАТИСТИКА ЧАТА", table)
 
 
 def render_stats_basic(entries: list[PlayerStatsEntry]) -> str:
@@ -187,32 +187,72 @@ def render_player_stats(entry: PlayerStatsEntry | None) -> str:
     if entry is None:
         return tr("stats_empty")
 
-    main_rows = [
+    result_rows = [
         ("Игр", str(entry.games_played)),
-        ("Итог", _signed_money(entry.total_net)),
-        ("Средн. итог", _signed_money(entry.average_net)),
-        ("Плюс/минус", f"{entry.wins}/{entry.losses}"),
-        ("Средн. вход", eur(entry.average_buyin)),
-        ("Средн. выход", eur(entry.average_out)),
+        ("Win / Lose / Draw", f"{entry.wins}/{entry.losses}/{entry.draws}"),
+        ("Winrate", _format_winrate(entry)),
+        ("Общий итог", _signed_money(entry.total_net)),
+        ("Средний итог", _signed_money(entry.average_net)),
+        ("Median итог", _signed_money(entry.median_net)),
+        ("Max win", _signed_money(entry.max_win)),
+        ("Max lose", _signed_money(entry.max_loss)),
+        ("Сумма всех win", _signed_money(entry.total_wins)),
+        ("Сумма всех lose", _signed_money(entry.total_losses)),
+        ("Profit factor", _format_decimal(entry.profit_factor)),
+        ("ROI", _format_percent(entry.roi_percent)),
     ]
-    extras = [
-        f"Докупки: {entry.rebuys} всего; в {entry.games_with_rebuys} играх",
-        f"Входов за игру: {_format_ratio(entry.buyin_entries, entry.games_played)}",
+    buyin_rows = [
+        ("Общий buy-in", eur(entry.total_buyin)),
+        ("Средний buy-in / game", eur(entry.average_buyin)),
+        ("Min buy-in / game", eur(entry.min_buyin)),
+        ("Max buy-in / game", eur(entry.max_buyin)),
+        ("Средний разовый buy-in", eur(entry.average_single_buyin)),
+        ("Max разовый buy-in", eur(entry.max_single_buyin)),
+        ("Всего входов", str(entry.buyin_entries)),
+        ("Входов за игру", _format_ratio(entry.buyin_entries, entry.games_played)),
+        ("Rebuys", str(entry.rebuys)),
+        ("Игр с rebuys", str(entry.games_with_rebuys)),
     ]
     if entry.common_buyins:
-        extras.append(f"Типичные входы: {', '.join(eur(amount) for amount in entry.common_buyins)}")
-    if entry.average_duration_minutes is not None:
-        extras.append(f"Средняя длительность игры: {_format_duration(entry.average_duration_minutes)}")
-    if entry.last_played_at is not None:
-        extras.append(f"Последняя игра: {entry.last_played_at.strftime('%d.%m.%Y')}")
+        buyin_rows.append(("Частые buy-in", ", ".join(eur(amount) for amount in entry.common_buyins)))
 
-    rows = [("Показатель", "Значение"), ("-" * 12, "-" * 12), *main_rows]
-    return (
-        f"<b>Статистика {escape(entry.player_name)}</b>\n"
-        f"<pre>{escape(_format_table(rows))}</pre>\n"
-        f"<b>Дополнительно</b>\n"
-        + "\n".join(f"• {escape(item)}" for item in extras)
-    )
+    event_rows = [
+        ("First win", _format_event(entry.first_win_at, entry.first_win_amount)),
+        ("Last win", _format_event(entry.last_win_at, entry.last_win_amount)),
+        ("First lose", _format_event(entry.first_loss_at, entry.first_loss_amount)),
+        ("Last lose", _format_event(entry.last_loss_at, entry.last_loss_amount)),
+        ("Последняя игра", _format_event(entry.last_played_at, entry.last_game_amount)),
+        ("Текущая серия", _format_streak(entry.current_streak_kind, entry.current_streak)),
+        ("Max win streak", f"{entry.max_win_streak} win"),
+        ("Max lose streak", f"{entry.max_loss_streak} lose"),
+    ]
+    game_rows = [
+        ("Первая игра", _format_date(entry.first_played_at)),
+        ("Последняя игра", _format_date(entry.last_played_at)),
+        ("Период активности", _format_active_period(entry.first_played_at, entry.last_played_at)),
+        ("Средняя длительность", _format_optional_duration(entry.average_duration_minutes)),
+        ("Самая короткая", _format_optional_duration(entry.min_duration_minutes)),
+        ("Самая длинная", _format_optional_duration(entry.max_duration_minutes)),
+        ("Средний банк игры", eur(entry.average_game_pot)),
+        ("Максимальный банк", eur(entry.max_game_pot)),
+    ]
+
+    sections = [
+        f"СТАТИСТИКА {entry.player_name}",
+        "",
+        "РЕЗУЛЬТАТЫ",
+        _format_key_value_table(result_rows),
+        "",
+        "BUY-IN",
+        _format_key_value_table(buyin_rows),
+        "",
+        "WIN / LOSE",
+        _format_key_value_table(event_rows),
+        "",
+        "ИГРЫ",
+        _format_key_value_table(game_rows),
+    ]
+    return f"```\n{'\n'.join(sections)}\n```"
 
 
 def render_calc_with_stats(
@@ -238,6 +278,61 @@ def _signed_money(amount: Decimal) -> str:
     return f"{sign}{eur(amount)}"
 
 
+def _format_winrate(entry: PlayerStatsEntry) -> str:
+    decided = entry.wins + entry.losses
+    if decided == 0:
+        return "0%"
+    return f"{entry.wins / decided * 100:.1f}%".replace(".", ",")
+
+
+def _format_decimal(value: Decimal | None) -> str:
+    if value is None:
+        return "—"
+    return f"{value:.2f}".replace(".", ",")
+
+
+def _format_percent(value: Decimal | None) -> str:
+    if value is None:
+        return "—"
+    sign = "+" if value > 0 else ""
+    return f"{sign}{value:.1f}%".replace(".", ",")
+
+
+def _format_date(value) -> str:
+    return value.strftime("%d.%m.%Y") if value is not None else "—"
+
+
+def _format_event(played_at, amount: Decimal | None) -> str:
+    if played_at is None or amount is None:
+        return "—"
+    return f"{played_at.strftime('%d.%m.%Y')}  {_signed_money(amount)}"
+
+
+def _format_streak(kind: str | None, count: int) -> str:
+    if kind is None or count <= 0:
+        return "—"
+    return f"{count} {kind}"
+
+
+def _format_active_period(first_played_at, last_played_at) -> str:
+    if first_played_at is None or last_played_at is None:
+        return "—"
+    return f"{max(0, (last_played_at.date() - first_played_at.date()).days)} дней"
+
+
+def _format_optional_duration(minutes: int | None) -> str:
+    return _format_duration(minutes) if minutes is not None else "—"
+
+
+def _format_key_value_table(rows: list[tuple[str, str]]) -> str:
+    width = max(len(label) for label, _value in rows)
+    return "\n".join(f"{label.ljust(width)}  {value}" for label, value in rows)
+
+
+def _code_table(title: str, table: str) -> str:
+    return f"```\n{title}\n\n{table}\n```"
+
+
 def _format_table(rows: list[tuple[str, ...]]) -> str:
     widths = [max(len(row[index]) for row in rows) for index in range(len(rows[0]))]
     return "\n".join(
@@ -255,7 +350,7 @@ def _fit(value: str, width: int) -> str:
 def _format_ratio(value: int, total: int) -> str:
     if total <= 0:
         return "0"
-    return f"{value / total:.1f}"
+    return f"{value / total:.1f}".replace(".", ",")
 
 
 def _format_duration(minutes: int) -> str:

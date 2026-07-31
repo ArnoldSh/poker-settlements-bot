@@ -20,7 +20,7 @@ class Settings:
     free_trial_games_per_chat: int
     free_trial_days: int
     admin_user_id: int | None
-    permission_table_cache_ttl: timedelta
+    permission_table_cache_ttl: timedelta  # Deprecated; retained for config compatibility.
     chat_usage_warning_threshold: float
     enabled_features: frozenset[str]
     stripe_secret_key: str | None
@@ -61,6 +61,7 @@ _ISO_DURATION_PATTERN = re.compile(
 
 
 def _parse_duration(value: str | None, default: timedelta) -> timedelta:
+    """Deprecated parser retained for PERMISSION_TABLE_CACHE_TTL compatibility."""
     if value is None or not value.strip():
         return default
 
