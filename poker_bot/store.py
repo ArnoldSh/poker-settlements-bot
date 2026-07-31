@@ -677,11 +677,12 @@ class DatabaseStore:
                 if game_row.finalized_at is not None and game_row.created_at is not None:
                     duration = game_row.finalized_at - game_row.created_at
                     duration_seconds = duration.total_seconds()
-                    # Historical imports use the same timestamp for creation and
-                    # finalization, so their real duration is unknown. Do not let
-                    # those zero-length records distort duration statistics.
-                    if duration_seconds > 0:
-                        duration_minutes = max(1, int(duration_seconds // 60))
+                    # Historical imports and old manual backfills were often
+                    # created and finalized within zero or one minute. Their real
+                    # duration is unknown, so keep the game in all other stats but
+                    # do not let that placeholder interval distort time metrics.
+                    if duration_seconds >= 120:
+                        duration_minutes = int(duration_seconds // 60)
 
                 game_pot = sum(
                     (Decimal(str(row.buyin)) for row in game_row.players),
@@ -778,7 +779,10 @@ class DatabaseStore:
                 common_buyins = ()
                 if isinstance(buyin_amounts, Counter):
                     common_buyins = tuple(amount for amount, _ in buyin_amounts.most_common(3))
-                net_results = item["net_results"]
+                # Games may be imported long after they were played, so database
+                # IDs do not necessarily reflect chronology. All first/last and
+                # streak metrics must follow the actual game date.
+                net_results = sorted(item["net_results"], key=lambda result: result[0])
                 nets = [amount for _played_at, amount in net_results]
                 sorted_nets = sorted(nets)
                 if games_played % 2:
@@ -824,7 +828,7 @@ class DatabaseStore:
                         common_buyins=common_buyins,
                         average_duration_minutes=average_duration_minutes,
                         duration_games_count=duration_games,
-                        last_played_at=item["last_played_at"] if isinstance(item["last_played_at"], datetime) else None,
+                        last_played_at=net_results[-1][0] if net_results else None,
                         draws=games_played - int(item["wins"]) - int(item["losses"]),
                         median_net=median_net,
                         max_win=max(positive_nets, default=Decimal("0.00")),

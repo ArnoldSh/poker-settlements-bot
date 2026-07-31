@@ -76,6 +76,7 @@ class PlayerStatsStoreTests(unittest.TestCase):
 
     def test_excludes_imported_games_with_unknown_duration(self) -> None:
         played_at = datetime(2026, 7, 10, 18, 0, tzinfo=timezone.utc)
+        imported_at = played_at - timedelta(days=100)
         with self.session_factory.begin() as session:
             real_game = ChatGameModel(
                 chat_id=-100,
@@ -83,15 +84,17 @@ class PlayerStatsStoreTests(unittest.TestCase):
                 created_at=played_at,
                 finalized_at=played_at + timedelta(hours=6),
             )
+            real_game.players.append(GamePlayerModel(player_name="@anna", buyin=100, out=120))
             imported_game = ChatGameModel(
                 chat_id=-100,
                 status="closed",
-                created_at=played_at + timedelta(days=1),
-                finalized_at=played_at + timedelta(days=1),
+                created_at=imported_at,
+                finalized_at=imported_at + timedelta(minutes=1),
             )
-            for game in (real_game, imported_game):
-                game.players.append(GamePlayerModel(player_name="@anna", buyin=100, out=100))
-                session.add(game)
+            imported_game.players.append(GamePlayerModel(player_name="@anna", buyin=100, out=80))
+            # The historical game is deliberately inserted second: its database
+            # ID is newer even though its play date is older.
+            session.add_all((real_game, imported_game))
 
         anna = self.store.build_chat_player_stats(-100)[0]
 
@@ -100,6 +103,11 @@ class PlayerStatsStoreTests(unittest.TestCase):
         self.assertEqual(anna.average_duration_minutes, 360)
         self.assertEqual(anna.min_duration_minutes, 360)
         self.assertEqual(anna.max_duration_minutes, 360)
+        self.assertEqual(anna.first_played_at.date(), imported_at.date())
+        self.assertEqual(anna.last_played_at.date(), (played_at + timedelta(hours=6)).date())
+        self.assertEqual(anna.first_loss_at.date(), imported_at.date())
+        self.assertEqual(anna.last_win_at.date(), (played_at + timedelta(hours=6)).date())
+        self.assertEqual(anna.last_game_amount, Decimal("20.00"))
 
 
 if __name__ == "__main__":
