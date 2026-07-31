@@ -12,7 +12,13 @@ if DEPENDENCIES_AVAILABLE:
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from poker_bot.models import Base, ChatGameModel, GameBuyinEntryModel, GamePlayerModel
+    from poker_bot.models import (
+        Base,
+        ChatGameModel,
+        GameBuyinEntryModel,
+        GamePlayerModel,
+        InteractiveGameMessageModel,
+    )
     from poker_bot.store import DatabaseStore
 
 
@@ -108,6 +114,51 @@ class PlayerStatsStoreTests(unittest.TestCase):
         self.assertEqual(anna.first_loss_at.date(), imported_at.date())
         self.assertEqual(anna.last_win_at.date(), (played_at + timedelta(hours=6)).date())
         self.assertEqual(anna.last_game_amount, Decimal("20.00"))
+
+    def test_builds_private_user_stats_across_allowed_chats(self) -> None:
+        played_at = datetime(2026, 7, 20, 18, 0, tzinfo=timezone.utc)
+        with self.session_factory.begin() as session:
+            for index, (chat_id, player_name, buyin, out) in enumerate(
+                [
+                    (-100, "@anna", 100, 150),
+                    (-200, "@anna_alt", 200, 120),
+                    (-300, "@anna", 100, 500),
+                ]
+            ):
+                game = ChatGameModel(
+                    chat_id=chat_id,
+                    status="closed",
+                    created_at=played_at + timedelta(days=index),
+                    finalized_at=played_at + timedelta(days=index, hours=5),
+                )
+                game.players.append(GamePlayerModel(player_name=player_name, buyin=buyin, out=out))
+                game.interactive_messages.append(
+                    InteractiveGameMessageModel(
+                        chat_id=chat_id,
+                        telegram_message_id=1000 + index,
+                        telegram_user_id=42,
+                        player_name=player_name,
+                        phase="buyin",
+                        amount=buyin,
+                        raw_text=str(buyin),
+                    )
+                )
+                session.add(game)
+
+        stats = self.store.build_user_player_stats(
+            telegram_user_id=42,
+            player_aliases=["@anna"],
+            chat_ids={-100, -200},
+            display_name="@anna",
+        )
+
+        self.assertEqual(len(stats), 1)
+        anna = stats[0]
+        self.assertEqual(anna.player_name, "@anna")
+        self.assertEqual(anna.games_played, 2)
+        self.assertEqual(anna.total_net, Decimal("-30.00"))
+        self.assertEqual((anna.wins, anna.losses), (1, 1))
+        self.assertEqual(anna.average_duration_minutes, 300)
 
 
 if __name__ == "__main__":

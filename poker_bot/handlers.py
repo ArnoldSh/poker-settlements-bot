@@ -421,7 +421,7 @@ def _help_text() -> str:
         "<b>Покерные расчеты в Telegram</b>",
         "",
         "<b>Где работает бот</b>",
-        "Игровые команды работают в группах. В личной переписке для обычных пользователей доступна только справка.",
+        "Игровые команды работают в группах. В личной переписке /stats показывает вашу сводную статистику по доступным чатам.",
         "Подписка покупается из той группы, где должен работать бот, и действует только в этой группе.",
         "Играть в оплаченной группе могут все участники. Управлять подпиской может только пользователь, который ее оформил.",
         "",
@@ -1336,6 +1336,33 @@ async def history_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if _is_private_chat(update):
+        user_id = _sync_user(update)
+        if user_id is None:
+            await _message(update).reply_text(tr("stats_empty"))
+            return
+        services = get_services()
+        known_chat_ids = services.store.list_known_group_chat_ids()
+        if services.entitlements.is_super_admin(user_id):
+            allowed_chat_ids = set(known_chat_ids)
+        else:
+            allowed_chat_ids = {
+                chat_id
+                for chat_id in known_chat_ids
+                if services.billing.chat_has_active_subscription(chat_id)
+            }
+        display_name = _interactive_player_name(update)
+        aliases = [display_name, normalize_name(f"user_{user_id}")]
+        entries = services.store.build_user_player_stats(
+            telegram_user_id=user_id,
+            player_aliases=aliases,
+            chat_ids=allowed_chat_ids,
+            display_name=display_name,
+        )
+        response = render_player_stats(entries[0] if entries else None)
+        await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
+        return
+
     if await _reply_private_info_for_non_admin(update):
         return
     _sync_user(update)

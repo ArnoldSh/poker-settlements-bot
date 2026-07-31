@@ -664,10 +664,55 @@ class DatabaseStore:
             return sorted(chat_ids)
 
     def build_chat_player_stats(self, chat_id: int) -> list[PlayerStatsEntry]:
+        return self._build_player_stats(chat_ids={chat_id})
+
+    def build_user_player_stats(
+        self,
+        telegram_user_id: int,
+        player_aliases: list[str],
+        chat_ids: set[int],
+        display_name: str,
+    ) -> list[PlayerStatsEntry]:
+        if not chat_ids:
+            return []
+
+        with self.session_factory() as session:
+            identity_rows = session.execute(
+                select(
+                    InteractiveGameMessageModel.chat_id,
+                    InteractiveGameMessageModel.player_name,
+                )
+                .where(
+                    InteractiveGameMessageModel.telegram_user_id == telegram_user_id,
+                    InteractiveGameMessageModel.chat_id.in_(chat_ids),
+                )
+                .distinct()
+            )
+            player_names_by_chat: dict[int, set[str]] = {}
+            for chat_id, player_name in identity_rows:
+                player_names_by_chat.setdefault(int(chat_id), set()).add(player_name.lower())
+
+        return self._build_player_stats(
+            chat_ids=chat_ids,
+            player_names_by_chat=player_names_by_chat,
+            fallback_player_names={name.lower() for name in player_aliases},
+            aggregate_player_name=display_name,
+        )
+
+    def _build_player_stats(
+        self,
+        chat_ids: set[int],
+        player_names_by_chat: dict[int, set[str]] | None = None,
+        fallback_player_names: set[str] | None = None,
+        aggregate_player_name: str | None = None,
+    ) -> list[PlayerStatsEntry]:
+        if not chat_ids:
+            return []
+
         with self.session_factory() as session:
             rows = session.scalars(
                 select(ChatGameModel)
-                .where(ChatGameModel.chat_id == chat_id, ChatGameModel.status == "closed")
+                .where(ChatGameModel.chat_id.in_(chat_ids), ChatGameModel.status == "closed")
                 .order_by(ChatGameModel.id.asc())
             ).all()
 
@@ -689,8 +734,15 @@ class DatabaseStore:
                     Decimal("0.00"),
                 ).quantize(Decimal("0.01"))
                 for player_row in game_row.players:
+                    stats_player_name = player_row.player_name
+                    if player_names_by_chat is not None:
+                        player_name_key = player_row.player_name.lower()
+                        linked_names = player_names_by_chat.get(game_row.chat_id, set())
+                        if player_name_key not in linked_names and player_name_key not in (fallback_player_names or set()):
+                            continue
+                        stats_player_name = aggregate_player_name or player_row.player_name
                     item = totals.setdefault(
-                        player_row.player_name,
+                        stats_player_name,
                         {
                             "games_played": 0,
                             "total_net": Decimal("0.00"),
