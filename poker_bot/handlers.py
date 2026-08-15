@@ -439,6 +439,7 @@ def _help_text() -> str:
         "/list - текущая таблица",
         "/stats - личная статистика игрока",
         "/stats all - общая статистика по чату",
+        "/stats @player - статистика игрока по всем чатам, только админ",
         "/stats help - пояснение всех показателей",
         "/stats vs @player | @player1 @player2 - сравнение по общим играм",
         "/reset &lt;ID&gt; - пометить игру некорректной и убрать из статистики",
@@ -1345,6 +1346,27 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _message(update).reply_text(render_stats_help(), parse_mode=ParseMode.HTML)
         return
 
+    services = get_services()
+    user_id = _telegram_user_id(update)
+    is_super_admin = services.entitlements.is_super_admin(user_id)
+    if is_super_admin and context.args and stats_action not in {"all", "vs"}:
+        if len(context.args) != 1:
+            await _message(update).reply_text(tr("stats_admin_usage"), parse_mode=ParseMode.HTML)
+            return
+        try:
+            player_name = normalize_name(context.args[0])
+        except ValueError:
+            await _message(update).reply_text(tr("stats_admin_usage"), parse_mode=ParseMode.HTML)
+            return
+        _sync_user(update)
+        entries = services.store.build_global_player_stats(player_name)
+        response = render_player_stats(
+            entries[0] if entries else None,
+            include_game_dates=True,
+        )
+        await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
+        return
+
     if _is_private_chat(update):
         if stats_action == "vs":
             await _message(update).reply_text(tr("stats_vs_group_only"))
@@ -1353,9 +1375,8 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         if user_id is None:
             await _message(update).reply_text(tr("stats_empty"))
             return
-        services = get_services()
         known_chat_ids = services.store.list_known_group_chat_ids()
-        if services.entitlements.is_super_admin(user_id):
+        if is_super_admin:
             allowed_chat_ids = set(known_chat_ids)
         else:
             allowed_chat_ids = {
@@ -1371,14 +1392,16 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             chat_ids=allowed_chat_ids,
             display_name=display_name,
         )
-        response = render_player_stats(entries[0] if entries else None)
+        response = render_player_stats(
+            entries[0] if entries else None,
+            include_game_dates=is_super_admin,
+        )
         await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
         return
 
     if await _reply_private_info_for_non_admin(update):
         return
     _sync_user(update)
-    services = get_services()
     entries = services.store.build_chat_player_stats(_chat_id(update))
     if stats_action == "all":
         response = render_stats(entries) if _has_premium(update) else render_stats_basic(entries)
@@ -1415,7 +1438,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     player_name = _stats_player_name(update, entries)
     player_entry = next((entry for entry in entries if entry.player_name.lower() == player_name.lower()), None)
-    response = render_player_stats(player_entry)
+    response = render_player_stats(player_entry, include_game_dates=is_super_admin)
     await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
 
 

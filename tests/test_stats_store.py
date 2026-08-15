@@ -160,6 +160,37 @@ class PlayerStatsStoreTests(unittest.TestCase):
         self.assertEqual((anna.wins, anna.losses), (1, 1))
         self.assertEqual(anna.average_duration_minutes, 300)
 
+    def test_builds_named_player_stats_across_all_chats(self) -> None:
+        played_at = datetime(2026, 7, 20, 18, 0, tzinfo=timezone.utc)
+        with self.session_factory.begin() as session:
+            for index, (chat_id, player_name, out) in enumerate(
+                [
+                    (-100, "@anna", 150),
+                    (-200, "@Anna", 80),
+                    (-300, "@bob", 500),
+                ]
+            ):
+                game = ChatGameModel(
+                    chat_id=chat_id,
+                    status="closed",
+                    created_at=played_at + timedelta(days=index),
+                    finalized_at=played_at + timedelta(days=index, hours=5),
+                )
+                game.players.append(GamePlayerModel(player_name=player_name, buyin=100, out=out))
+                session.add(game)
+
+        stats = self.store.build_global_player_stats("@anna")
+
+        self.assertEqual(len(stats), 1)
+        anna = stats[0]
+        self.assertEqual(anna.player_name, "@anna")
+        self.assertEqual(anna.games_played, 2)
+        self.assertEqual(anna.total_net, Decimal("30.00"))
+        self.assertEqual(
+            tuple(value.date() for value in anna.game_dates),
+            ((played_at + timedelta(hours=5)).date(), (played_at + timedelta(days=1, hours=5)).date()),
+        )
+
     def test_frequent_players_are_sorted_by_shared_games_then_name(self) -> None:
         played_at = datetime(2026, 7, 1, 18, 0, tzinfo=timezone.utc)
         opponents = [

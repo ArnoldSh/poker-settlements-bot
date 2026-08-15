@@ -90,6 +90,27 @@ class RenderingStatsTests(unittest.TestCase):
         self.assertTrue(text.endswith("</pre>"))
         self.assertNotIn("```", text)
 
+    def test_admin_player_stats_include_every_game_date(self) -> None:
+        first_game = datetime(2026, 7, 20, tzinfo=timezone.utc)
+        second_game = datetime(2026, 7, 25, tzinfo=timezone.utc)
+        entry = PlayerStatsEntry(
+            player_name="@anna",
+            games_played=2,
+            total_net=Decimal("20.00"),
+            average_net=Decimal("10.00"),
+            wins=1,
+            losses=1,
+            game_dates=(first_game, second_game),
+        )
+
+        regular_text = render_player_stats(entry)
+        admin_text = render_player_stats(entry, include_game_dates=True)
+
+        self.assertNotIn("ДАТЫ ВСЕХ ИГР", regular_text)
+        self.assertIn("ДАТЫ ВСЕХ ИГР", admin_text)
+        self.assertIn("1. 20.07.2026", admin_text)
+        self.assertIn("2. 25.07.2026", admin_text)
+
     def test_stats_escape_player_names_for_telegram_html(self) -> None:
         entry = PlayerStatsEntry(
             player_name="<dealer&owner>",

@@ -184,7 +184,11 @@ def render_stats_basic(entries: list[PlayerStatsEntry]) -> str:
     return render_stats(entries)
 
 
-def render_player_stats(entry: PlayerStatsEntry | None) -> str:
+def render_player_stats(
+    entry: PlayerStatsEntry | None,
+    *,
+    include_game_dates: bool = False,
+) -> str:
     if entry is None:
         return tr("stats_empty")
 
@@ -266,6 +270,17 @@ def render_player_stats(entry: PlayerStatsEntry | None) -> str:
                 _format_key_value_table(frequent_rows),
             ]
         )
+    if include_game_dates and entry.game_dates:
+        sections.extend(
+            [
+                "",
+                "ДАТЫ ВСЕХ ИГР",
+                "\n".join(
+                    f"{index}. {_format_date(played_at)}"
+                    for index, played_at in enumerate(entry.game_dates, start=1)
+                ),
+            ]
+        )
     return f"<pre>{escape('\n'.join(sections))}</pre>"
 
 
@@ -308,6 +323,7 @@ def render_stats_help() -> str:
 <code>/stats all</code> — компактная таблица игроков текущего чата.
 <code>/stats vs @player</code> — вы против указанного игрока.
 <code>/stats vs @player1 @player2</code> — сравнение двух игроков.
+<code>/stats @player</code> — статистика игрока по всем чатам (только админ).
 <code>/stats help</code> — эта справка.
 
 <b>Результаты</b>

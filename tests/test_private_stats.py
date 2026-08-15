@@ -84,6 +84,52 @@ class PrivateStatsTests(unittest.IsolatedAsyncioTestCase):
         )
         billing.chat_has_active_subscription.assert_not_called()
 
+    async def test_admin_can_request_player_stats_across_all_chats(self) -> None:
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=1, username="admin", first_name="Admin"),
+            effective_chat=SimpleNamespace(id=1, type="private"),
+            effective_message=message,
+        )
+        store = SimpleNamespace(
+            build_global_player_stats=Mock(return_value=[]),
+        )
+        services = SimpleNamespace(
+            billing=SimpleNamespace(ensure_user=Mock()),
+            store=store,
+            entitlements=SimpleNamespace(is_super_admin=lambda user_id: user_id == 1),
+        )
+
+        with patch("poker_bot.handlers.get_services", return_value=services):
+            await stats_cmd(update, SimpleNamespace(args=["anna"]))
+
+        store.build_global_player_stats.assert_called_once_with("@anna")
+        message.reply_text.assert_awaited_once()
+
+    async def test_non_admin_cannot_request_another_player_in_private_chat(self) -> None:
+        message = SimpleNamespace(reply_text=AsyncMock())
+        update = SimpleNamespace(
+            effective_user=SimpleNamespace(id=42, username="anna", first_name="Anna"),
+            effective_chat=SimpleNamespace(id=42, type="private"),
+            effective_message=message,
+        )
+        store = SimpleNamespace(
+            list_known_group_chat_ids=Mock(return_value=[]),
+            build_user_player_stats=Mock(return_value=[]),
+            build_global_player_stats=Mock(),
+        )
+        services = SimpleNamespace(
+            billing=SimpleNamespace(ensure_user=Mock()),
+            store=store,
+            entitlements=SimpleNamespace(is_super_admin=lambda _user_id: False),
+        )
+
+        with patch("poker_bot.handlers.get_services", return_value=services):
+            await stats_cmd(update, SimpleNamespace(args=["@bob"]))
+
+        store.build_global_player_stats.assert_not_called()
+        store.build_user_player_stats.assert_called_once()
+
     async def test_group_vs_command_compares_two_explicit_players(self) -> None:
         message = SimpleNamespace(reply_text=AsyncMock())
         update = SimpleNamespace(
@@ -106,7 +152,10 @@ class PrivateStatsTests(unittest.IsolatedAsyncioTestCase):
                 chat_has_active_subscription=Mock(return_value=True),
             ),
             store=store,
-            entitlements=SimpleNamespace(is_billing_exempt=lambda _user_id, _chat_id: False),
+            entitlements=SimpleNamespace(
+                is_billing_exempt=lambda _user_id, _chat_id: False,
+                is_super_admin=lambda _user_id: False,
+            ),
         )
 
         with patch("poker_bot.handlers.get_services", return_value=services):

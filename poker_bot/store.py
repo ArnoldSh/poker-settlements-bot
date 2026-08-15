@@ -124,6 +124,7 @@ class PlayerStatsEntry:
     average_game_pot: Decimal = Decimal("0.00")
     max_game_pot: Decimal = Decimal("0.00")
     frequent_players: tuple[tuple[str, int], ...] = ()
+    game_dates: tuple[datetime, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -716,6 +717,16 @@ class DatabaseStore:
             aggregate_player_name=display_name,
         )
 
+    def build_global_player_stats(self, player_name: str) -> list[PlayerStatsEntry]:
+        """Build one player's stats across every known group chat by Telegram nickname."""
+        chat_ids = set(self.list_known_group_chat_ids())
+        return self._build_player_stats(
+            chat_ids=chat_ids,
+            player_names_by_chat={},
+            fallback_player_names={player_name.lower()},
+            aggregate_player_name=player_name,
+        )
+
     def build_chat_vs_stats(self, chat_id: int, first_name: str, second_name: str) -> VsStatsEntry:
         requested_names = (first_name.lower(), second_name.lower())
         totals = {
@@ -1001,6 +1012,7 @@ class DatabaseStore:
                         ),
                         max_game_pot=max(game_pots, default=Decimal("0.00")),
                         frequent_players=sorted_frequent_players,
+                        game_dates=tuple(played_at for played_at, _amount in net_results),
                     )
                 )
             return sorted(results, key=lambda item: (item.total_net, item.average_net, item.player_name), reverse=True)
