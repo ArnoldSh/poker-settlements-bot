@@ -641,8 +641,22 @@ class StripeBillingService:
                 return [], []
 
             self._ensure_user_row(session, telegram_user_id)
+            existing_subscription = self._ensure_subscription_row(session, telegram_user_id)
+            if (
+                existing_subscription.checkout_session_id
+                and payload.get("id") != existing_subscription.checkout_session_id
+            ):
+                logger.info(
+                    "stripe checkout event ignored: stale checkout session "
+                    "telegram_user_id=%s current_checkout_session_id=%s event_checkout_session_id=%s",
+                    telegram_user_id,
+                    existing_subscription.checkout_session_id,
+                    payload.get("id"),
+                )
+                return [], []
+
             if stripe_subscription_id:
-                previous_snapshot = self._snapshot(self._ensure_subscription_row(session, telegram_user_id))
+                previous_snapshot = self._snapshot(existing_subscription)
                 subscription = self._sync_subscription_from_payload(
                     session,
                     telegram_user_id=telegram_user_id,
@@ -654,7 +668,7 @@ class StripeBillingService:
                 )
                 return self._build_subscription_notifications(previous_snapshot, subscription, event_type)
 
-            subscription = self._ensure_subscription_row(session, telegram_user_id)
+            subscription = existing_subscription
             subscription.provider = "stripe"
             subscription.provider_status = "checkout_completed"
             subscription.status = "pending_activation"
@@ -679,7 +693,18 @@ class StripeBillingService:
                 return [], []
 
             self._ensure_user_row(session, telegram_user_id)
-            previous_snapshot = self._snapshot(self._ensure_subscription_row(session, telegram_user_id))
+            existing_subscription = self._ensure_subscription_row(session, telegram_user_id)
+            if not self._should_apply_subscription_event(existing_subscription, payload):
+                logger.info(
+                    "stripe subscription event ignored: non-current subscription "
+                    "telegram_user_id=%s current_subscription_id=%s event_subscription_id=%s",
+                    telegram_user_id,
+                    existing_subscription.stripe_subscription_id,
+                    stripe_subscription_id,
+                )
+                return [], []
+
+            previous_snapshot = self._snapshot(existing_subscription)
             subscription = self._sync_subscription_from_payload(
                 session,
                 telegram_user_id=telegram_user_id,
@@ -721,6 +746,25 @@ class StripeBillingService:
             return [UserChatNotification(chat_id=chat_id, text=tr("subscription_event_refunded"))], []
 
         return [], []
+
+    @classmethod
+    def _should_apply_subscription_event(cls, subscription: UserSubscriptionModel, payload) -> bool:
+        """Return whether a subscription webhook is allowed to replace the user's current state.
+
+        Stripe can deliver events late and a customer may have more than one subscription.
+        A webhook for an older subscription must not overwrite the subscription selected by the
+        latest checkout.  An active subscription may still recover a row that currently points
+        at a terminal subscription (for example after the old behavior already corrupted it).
+        """
+        current_subscription_id = subscription.stripe_subscription_id
+        event_subscription_id = payload.get("id")
+        if not current_subscription_id or current_subscription_id == event_subscription_id:
+            return True
+
+        current_is_terminal = subscription.status in {"inactive", "canceled", "expired"}
+        event_status = "paused" if payload.get("pause_collection") else payload.get("status")
+        event_is_active = cls._map_provider_status(event_status) in ACTIVE_SUBSCRIPTION_STATUSES
+        return current_is_terminal and event_is_active
 
     def _sync_subscription_from_stripe(
         self,
