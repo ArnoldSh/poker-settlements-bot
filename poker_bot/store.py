@@ -660,8 +660,7 @@ class DatabaseStore:
             chat_id_queries = [
                 select(ChatGameModel.chat_id).distinct(),
                 select(InteractiveGameMessageModel.chat_id).distinct(),
-                # Deprecated ACL rows still help discover historical group chats;
-                # they no longer grant any runtime permissions.
+                # Include inactive permissions to discover historical group chats too.
                 select(ChatAdminPermissionModel.chat_id).distinct(),
                 select(ChatLimitBoostModel.chat_id).distinct(),
                 select(ProductMetricEventModel.chat_id).where(ProductMetricEventModel.chat_id.is_not(None)).distinct(),

@@ -43,23 +43,28 @@ class EntitlementPolicyTests(unittest.TestCase):
         self.assertFalse(policy.has_premium_access(42, None, 42))
 
     @unittest.skipUnless(DEPENDENCIES_AVAILABLE, "sqlalchemy dependency is not installed in this environment")
-    def test_deprecated_chat_admin_permission_does_not_grant_access(self) -> None:
+    def test_chat_admin_permission_grants_access_only_in_its_chat(self) -> None:
         engine = create_engine("sqlite:///:memory:", future=True)
         Base.metadata.create_all(engine)
         session_factory = sessionmaker(bind=engine)
         with session_factory() as session:
             session.add(ChatAdminPermissionModel(telegram_user_id=42, chat_id=-100, is_active=True))
+            session.add(ChatAdminPermissionModel(telegram_user_id=42, chat_id=-200, is_active=False))
             session.commit()
 
         policy = EntitlementPolicy(
             permission_cache=PermissionTableCache(session_factory, timedelta(minutes=5)),
         )
 
-        self.assertFalse(policy.is_billing_exempt(42, -100))
-        self.assertFalse(policy.is_chat_admin(42, -100))
-        self.assertFalse(policy.has_premium_access(42, SubscriptionStub(is_active=False), -100))
+        self.assertTrue(policy.is_billing_exempt(42, -100))
+        self.assertTrue(policy.is_chat_admin(42, -100))
+        self.assertTrue(policy.has_premium_access(42, SubscriptionStub(is_active=False), -100))
         self.assertFalse(policy.is_billing_exempt(42, -200))
+        self.assertFalse(policy.is_billing_exempt(42, -300))
         self.assertFalse(policy.is_billing_exempt(100, -100))
+        self.assertFalse(policy.is_billing_exempt(None, -100))
+        self.assertFalse(policy.is_billing_exempt(42, None))
+        self.assertFalse(policy.is_super_admin(42))
 
     @unittest.skipUnless(DEPENDENCIES_AVAILABLE, "sqlalchemy dependency is not installed in this environment")
     def test_permission_cache_uses_ttl(self) -> None:
@@ -79,7 +84,7 @@ class EntitlementPolicyTests(unittest.TestCase):
         self.assertTrue(cache.has_chat_admin_access(42, -100))
 
         policy = EntitlementPolicy(permission_cache=cache)
-        self.assertFalse(policy.is_billing_exempt(42, -100))
+        self.assertTrue(policy.is_billing_exempt(42, -100))
 
 
 if __name__ == "__main__":
