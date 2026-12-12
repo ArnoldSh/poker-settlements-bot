@@ -129,7 +129,10 @@ class AiCommentaryService:
         transfers: list[Transfer],
         fee: FeeBreakdown | None,
     ) -> bool:
-        if not self.enabled or not self.configured:
+        if not self.enabled:
+            return False
+        if not self.configured:
+            logger.warning("AI commentary is enabled but AI_API_KEY is not configured")
             return False
 
         payload = build_game_payload(session, stats, transfers, fee)

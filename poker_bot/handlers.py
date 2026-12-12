@@ -1509,15 +1509,15 @@ async def _maybe_send_ai_game_commentary(
     session: GameSession,
     transfers,
     fee,
-) -> None:
+) -> bool:
     services = get_services()
     ai_commentary = getattr(services, "ai_commentary", None)
     if ai_commentary is None or not ai_commentary.enabled:
-        return
+        return False
 
     try:
         stats = services.store.build_chat_player_stats(_chat_id(update))
-        await ai_commentary.send_for_game(
+        return await ai_commentary.send_for_game(
             bot=context.bot,
             chat_id=_chat_id(update),
             session=session,
@@ -1527,6 +1527,7 @@ async def _maybe_send_ai_game_commentary(
         )
     except Exception:
         logger.exception("Unable to prepare AI commentary for chat %s, game %s", _chat_id(update), session.id)
+        return False
 
 
 async def ai_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1562,6 +1563,11 @@ async def ai_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not ai_commentary.enabled:
         await _message(update).reply_text("AI-разбор выключен. Глобальный администратор может включить его через /ai on.")
         return
+    if not ai_commentary.configured:
+        await _message(update).reply_text(
+            "AI-разбор включён, но AI_API_KEY не найден в окружении запущенного бота."
+        )
+        return
 
     session = services.store.get_latest_closed(_chat_id(update))
     if session is None:
@@ -1569,13 +1575,17 @@ async def ai_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     await _message(update).reply_text("🎭 Готовлю разбор последней игры…")
     last_fee = calculate_fee(session.game, session.fee_type, session.fee_value, session.fee_dealer_name)
-    await _maybe_send_ai_game_commentary(
+    sent = await _maybe_send_ai_game_commentary(
         update,
         context,
         session,
         settle_direct(session.game.nets()),
         last_fee,
     )
+    if not sent:
+        await _message(update).reply_text(
+            "Не удалось получить AI-разбор. Проверьте AI_API_KEY, AI_BASE_URL и логи провайдера."
+        )
 
 
 async def reset_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
