@@ -26,6 +26,11 @@ class Settings:
     stripe_secret_key: str | None
     stripe_webhook_secret: str | None
     app_base_url: str | None
+    ai_api_key: str | None
+    ai_base_url: str
+    ai_model: str
+    ai_timeout_seconds: float
+    ai_enabled: bool
 
     @property
     def stripe_enabled(self) -> bool:
@@ -89,6 +94,17 @@ def _parse_ratio(value: str | None, default: float) -> float:
     return ratio
 
 
+def _parse_bool(value: str | None, default: bool = False) -> bool:
+    if value is None or not value.strip():
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise RuntimeError("AI_ENABLED must be a boolean value (on/off).")
+
+
 def load_settings() -> Settings:
     bot_token = os.environ.get("BOT_TOKEN")
     if not bot_token:
@@ -131,5 +147,13 @@ def load_settings() -> Settings:
         stripe_secret_key=os.environ.get("STRIPE_SECRET_KEY"),
         stripe_webhook_secret=os.environ.get("STRIPE_WEBHOOK_SECRET"),
         app_base_url=_normalise_base_url(os.environ.get("APP_BASE_URL")),
+        ai_api_key=os.environ.get("AI_API_KEY"),
+        ai_base_url=os.environ.get(
+            "AI_BASE_URL",
+            "https://openrouter.ai/api/v1/chat/completions",
+        ),
+        ai_model=os.environ.get("AI_MODEL", "openrouter/free"),
+        ai_timeout_seconds=float(os.environ.get("AI_TIMEOUT_SECONDS", "15")),
+        ai_enabled=_parse_bool(os.environ.get("AI_ENABLED")),
     )
 

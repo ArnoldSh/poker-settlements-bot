@@ -50,6 +50,11 @@ Optional:
 - `PERMISSION_TABLE_CACHE_TTL` cache lifetime for chat admin permissions as an ISO 8601 duration, for example `PT5M`, `PT1H`, or `P1D`. Defaults to `PT1H`.
 - `CHAT_USAGE_WARNING_THRESHOLD` usage ratio for chat limit warnings, greater than `0` and up to `1`. Defaults to `0.8`.
 - `ENABLED_FEATURES` comma-separated feature toggles to enable. Defaults to all guarded features: `revanche,savegroup,groups,analyze,history,export_csv,sub_refund`.
+- `AI_API_KEY` API key for an OpenAI-compatible AI provider. AI commentary is disabled when it is missing.
+- `AI_BASE_URL` chat-completions endpoint. Defaults to OpenRouter: `https://openrouter.ai/api/v1/chat/completions`.
+- `AI_MODEL` model name. Defaults to `openrouter/free`.
+- `AI_TIMEOUT_SECONDS` AI request timeout. Defaults to `15`.
+- `AI_ENABLED` initial global state (`on` or `off`). Defaults to `off`; runtime control is available to the global administrator via `/ai on` and `/ai off`.
 
 ## 4. Database Migration
 

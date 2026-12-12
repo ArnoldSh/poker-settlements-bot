@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from dataclasses import replace
 from html import escape
 from io import BytesIO
@@ -44,6 +45,8 @@ from poker_bot.rendering import (
 from poker_bot.runtime import get_services
 from poker_bot.store import GameSession
 from poker_bot.subscription_plans import parse_limit_boost_code, parse_plan_code
+
+logger = logging.getLogger(__name__)
 
 
 def _chat_id(update: Update) -> int:
@@ -442,6 +445,8 @@ def _help_text() -> str:
         "/stats @player - статистика игрока по всем чатам, только админ",
         "/stats help - пояснение всех показателей",
         "/stats vs @player | @player1 @player2 - сравнение по общим играм",
+        "/ai on | /ai off - глобально включить или выключить AI-разбор игр",
+        "/ai - разобрать последнюю закрытую игру в этом чате",
         "/reset &lt;ID&gt; - пометить игру некорректной и убрать из статистики",
     ]
     if _premium_feature_enabled("analyze"):
@@ -1498,6 +1503,81 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await _send_group_stats_privately(update, context, response)
 
 
+async def _maybe_send_ai_game_commentary(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    session: GameSession,
+    transfers,
+    fee,
+) -> None:
+    services = get_services()
+    ai_commentary = getattr(services, "ai_commentary", None)
+    if ai_commentary is None or not ai_commentary.enabled:
+        return
+
+    try:
+        stats = services.store.build_chat_player_stats(_chat_id(update))
+        await ai_commentary.send_for_game(
+            bot=context.bot,
+            chat_id=_chat_id(update),
+            session=session,
+            stats=stats,
+            transfers=transfers,
+            fee=fee,
+        )
+    except Exception:
+        logger.exception("Unable to prepare AI commentary for chat %s, game %s", _chat_id(update), session.id)
+
+
+async def ai_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    services = get_services()
+    user_id = _telegram_user_id(update)
+    if context.args and not services.entitlements.is_super_admin(user_id):
+        await _message(update).reply_text("Управлять AI-разбором может только глобальный администратор.")
+        return
+
+    ai_commentary = getattr(services, "ai_commentary", None)
+    if ai_commentary is None:
+        await _message(update).reply_text("AI-разбор не настроен.")
+        return
+
+    if context.args:
+        action = context.args[0].lower()
+        if len(context.args) != 1 or action not in {"on", "off"}:
+            await _message(update).reply_text("Использование: /ai on, /ai off или /ai")
+            return
+        ai_commentary.set_enabled(action == "on")
+        if action == "on" and not ai_commentary.configured:
+            await _message(update).reply_text(
+                "AI-разбор включён, но AI_API_KEY не задан — комментарии пока не будут отправляться."
+            )
+        else:
+            state = "включён" if action == "on" else "выключен"
+            await _message(update).reply_text(f"Глобальный AI-разбор {state}.")
+        return
+
+    if not _is_group_chat(update):
+        await _message(update).reply_text("Команда /ai без аргументов работает только в игровом чате.")
+        return
+    if not ai_commentary.enabled:
+        await _message(update).reply_text("AI-разбор выключен. Глобальный администратор может включить его через /ai on.")
+        return
+
+    session = services.store.get_latest_closed(_chat_id(update))
+    if session is None:
+        await _message(update).reply_text("В этом чате ещё нет закрытых игр для разбора.")
+        return
+    await _message(update).reply_text("🎭 Готовлю разбор последней игры…")
+    last_fee = calculate_fee(session.game, session.fee_type, session.fee_value, session.fee_dealer_name)
+    await _maybe_send_ai_game_commentary(
+        update,
+        context,
+        session,
+        settle_direct(session.game.nets()),
+        last_fee,
+    )
+
+
 async def reset_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if await _reply_private_info_for_non_admin(update):
         return
@@ -1834,6 +1914,7 @@ async def calc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             )
         else:
             await message.reply_text(tr("calc_no_transfers_basic"), parse_mode=ParseMode.HTML)
+        await _maybe_send_ai_game_commentary(update, context, session, transfers, fee)
         return
 
     if premium_enabled:
@@ -1844,6 +1925,7 @@ async def calc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             response,
             parse_mode=ParseMode.HTML,
         )
+        await _maybe_send_ai_game_commentary(update, context, session, transfers, fee)
         return
 
     response = render_basic_transfers(header, transfers)
@@ -1853,6 +1935,7 @@ async def calc(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         response,
         parse_mode=ParseMode.HTML,
     )
+    await _maybe_send_ai_game_commentary(update, context, session, transfers, fee)
 
 
 async def export_csv_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1944,6 +2027,7 @@ def register_handlers(application: Application) -> None:
     application.add_handler(CommandHandler("removeAll", remove_all))
     application.add_handler(CommandHandler("list", list_cmd))
     application.add_handler(CommandHandler("stats", stats_cmd))
+    application.add_handler(CommandHandler("ai", ai_cmd))
     application.add_handler(CommandHandler("reset", reset_cmd))
     application.add_handler(CommandHandler("announce_update", announce_update_cmd))
     application.add_handler(CommandHandler("importhistory", import_history_cmd))

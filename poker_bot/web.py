@@ -9,6 +9,7 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder
 
 from poker_bot.access import EntitlementPolicy, PermissionTableCache
+from poker_bot.ai_commentary import AiCommentaryService
 from poker_bot.billing import StripeBillingService
 from poker_bot.config import Settings, load_settings
 from poker_bot.db import build_engine, build_session_factory
@@ -51,6 +52,13 @@ async def lifespan(app: FastAPI):
             features=FeatureFlags(settings.enabled_features),
             admin_notifier=TelegramAdminNotifier(settings.admin_user_id),
             user_notifier=TelegramUserNotifier(),
+            ai_commentary=AiCommentaryService(
+                api_key=settings.ai_api_key,
+                base_url=settings.ai_base_url,
+                model=settings.ai_model,
+                timeout_seconds=settings.ai_timeout_seconds,
+                enabled=settings.ai_enabled,
+            ),
         )
     )
     register_handlers(telegram_app)

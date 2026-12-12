@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from poker_bot.access import EntitlementPolicy
+from poker_bot.ai_commentary import AiCommentaryService
 from poker_bot.billing import StripeBillingService
 from poker_bot.config import Settings
 from poker_bot.features import FeatureFlags
@@ -19,6 +20,7 @@ class AppServices:
     features: FeatureFlags
     admin_notifier: TelegramAdminNotifier
     user_notifier: TelegramUserNotifier
+    ai_commentary: AiCommentaryService
 
 
 SERVICES: AppServices | None = None
