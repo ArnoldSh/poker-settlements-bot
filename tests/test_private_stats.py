@@ -131,10 +131,11 @@ class PrivateStatsTests(unittest.IsolatedAsyncioTestCase):
         store.build_user_player_stats.assert_called_once()
 
     async def test_group_vs_command_compares_two_explicit_players(self) -> None:
-        message = SimpleNamespace(reply_text=AsyncMock())
+        message = SimpleNamespace(reply_text=AsyncMock(), message_id=77)
+        bot = SimpleNamespace(set_message_reaction=AsyncMock(), send_message=AsyncMock())
         update = SimpleNamespace(
             effective_user=SimpleNamespace(id=42, username="anna", first_name="Anna"),
-            effective_chat=SimpleNamespace(id=-100, type="supergroup"),
+            effective_chat=SimpleNamespace(id=-100, type="supergroup", username="poker_club"),
             effective_message=message,
         )
         vs_entry = VsStatsEntry(
@@ -159,11 +160,18 @@ class PrivateStatsTests(unittest.IsolatedAsyncioTestCase):
         )
 
         with patch("poker_bot.handlers.get_services", return_value=services):
-            await stats_cmd(update, SimpleNamespace(args=["vs", "@anna", "@bob"]))
+            await stats_cmd(update, SimpleNamespace(args=["vs", "@anna", "@bob"], bot=bot))
 
         store.build_chat_vs_stats.assert_called_once_with(-100, "@anna", "@bob")
-        sent_text = message.reply_text.await_args.args[0]
+        bot.set_message_reaction.assert_awaited_once()
+        self.assertEqual(bot.set_message_reaction.await_args.kwargs["chat_id"], -100)
+        self.assertEqual(bot.set_message_reaction.await_args.kwargs["message_id"], 77)
+        self.assertEqual(bot.set_message_reaction.await_args.kwargs["reaction"][0].emoji, "✈️")
+        bot.send_message.assert_awaited_once()
+        sent_text = bot.send_message.await_args.kwargs["text"]
         self.assertIn("Общих игр: 2", sent_text)
+        self.assertIn("https://t.me/poker_club/77", sent_text)
+        message.reply_text.assert_not_awaited()
 
 
 if __name__ == "__main__":

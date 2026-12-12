@@ -7,7 +7,7 @@ from io import BytesIO
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 
-from telegram import InputFile, Update
+from telegram import InputFile, ReactionTypeEmoji, Update
 from telegram.constants import ParseMode
 from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes
@@ -608,6 +608,58 @@ def _stats_player_name(update: Update, entries) -> str:
         if match:
             return match
     return candidates[0] if candidates else ""
+
+
+def _stats_request_link(update: Update) -> str:
+    """Return a Telegram link to the message that requested the stats."""
+    chat = update.effective_chat
+    message = _message(update)
+    if chat is None:
+        raise ValueError(tr("missing_chat"))
+
+    username = getattr(chat, "username", None)
+    if username:
+        return f"https://t.me/{username}/{message.message_id}"
+
+    chat_id = str(chat.id)
+    if chat.type == "supergroup" and chat_id.startswith("-100"):
+        return f"https://t.me/c/{chat_id[4:]}/{message.message_id}"
+
+    # Telegram has no public https link for ordinary private groups. This
+    # deep link still opens the source message for users who can access it.
+    return f"tg://openmessage?chat_id={chat.id}&message_id={message.message_id}"
+
+
+async def _send_group_stats_privately(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    response: str,
+) -> None:
+    """React to the request and deliver non-aggregate stats in the user's DM."""
+    message = _message(update)
+    bot = getattr(context, "bot", None)
+    if bot is None:
+        # Kept for lightweight handler tests that do not construct a bot.
+        await message.reply_text(response, parse_mode=ParseMode.HTML)
+        return
+
+    try:
+        await bot.set_message_reaction(
+            chat_id=_chat_id(update),
+            message_id=message.message_id,
+            reaction=[ReactionTypeEmoji(emoji="✈️")],
+        )
+    except TelegramError:
+        # A missing reaction permission must not prevent the stats delivery.
+        pass
+
+    user_id = _require_user_id(update)
+    source_link = _stats_request_link(update)
+    await bot.send_message(
+        chat_id=user_id,
+        text=f"{response}\n\n<a href=\"{source_link}\">Открыть чат с запросом</a>",
+        parse_mode=ParseMode.HTML,
+    )
 
 
 def _is_github_commit_url(value: str) -> bool:
@@ -1364,7 +1416,10 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             entries[0] if entries else None,
             include_game_dates=True,
         )
-        await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
+        if _is_group_chat(update):
+            await _send_group_stats_privately(update, context, response)
+        else:
+            await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
         return
 
     if _is_private_chat(update):
@@ -1429,7 +1484,8 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             await _message(update).reply_text(tr("stats_vs_distinct_players"))
             return
         vs_entry = services.store.build_chat_vs_stats(_chat_id(update), first_name, second_name)
-        await _message(update).reply_text(render_vs_stats(vs_entry), parse_mode=ParseMode.HTML)
+        response = render_vs_stats(vs_entry)
+        await _send_group_stats_privately(update, context, response)
         return
 
     if not _has_premium(update):
@@ -1439,7 +1495,7 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     player_name = _stats_player_name(update, entries)
     player_entry = next((entry for entry in entries if entry.player_name.lower() == player_name.lower()), None)
     response = render_player_stats(player_entry, include_game_dates=is_super_admin)
-    await _message(update).reply_text(response, parse_mode=ParseMode.HTML)
+    await _send_group_stats_privately(update, context, response)
 
 
 async def reset_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
